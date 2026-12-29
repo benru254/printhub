@@ -6,7 +6,7 @@ import { agoText } from '../lib/days.js';
 
 const FILTERS = [
   { value: 'all', label: 'All' },
-  { value: 'owing', label: 'Owe money' },
+  { value: 'owing', label: 'Money open' },
   { value: 'quiet', label: 'Time to restock' },
 ];
 
@@ -42,6 +42,7 @@ export function CustomerList({ shop, onOpen }) {
           <button key={f.value} type="button" className={`group ${filter === f.value ? 'group-on' : ''}`} onClick={() => setFilter(f.value)}>{f.label}</button>
         ))}
       </div>
+      {filter === 'owing' && <p className="hint">Customers who still have to pay, and customers you must give money back to.</p>}
       {filter === 'quiet' && <p className="hint">Bought 2 or more times, nothing in the last 45 days. A short message often brings them back.</p>}
       {error && <p className="error">{error}</p>}
       {list && !list.length && <p className="hint empty-list">Nobody here.</p>}
@@ -52,6 +53,7 @@ export function CustomerList({ shop, onOpen }) {
               <span className="order-row-top">
                 <strong>{c.name}</strong>
                 {c.owes > 0 && <span className="due-late">owes {formatMoney(c.owes)}</span>}
+                {c.giveBack > 0 && <span className="due-late">give back {formatMoney(c.giveBack)}</span>}
               </span>
               <span className="order-row-sub">{c.phone} · {c.orders} {c.orders === 1 ? 'order' : 'orders'}{c.lastOrderAt ? ` · last ${agoText(c.lastOrderAt)}` : ''} · spent {formatMoney(c.paid)}</span>
             </button>
@@ -85,6 +87,7 @@ export function CustomerDetail({ id, shop, onBack, onOrder }) {
           <div><span className="hint">Orders</span><strong>{c.orders.length}</strong></div>
           <div><span className="hint">Paid so far</span><strong>{formatMoney(c.paid)}</strong></div>
           <div className={c.owes > 0 ? 'money-owed' : 'money-clear'}><span className="hint">Owes</span><strong>{formatMoney(c.owes)}</strong></div>
+          {c.giveBack > 0 && <div className="money-owed"><span className="hint">Give back</span><strong>{formatMoney(c.giveBack)}</strong></div>}
         </div>
         <div className="contact-row">
           <a className="ghost-btn" href={`tel:${c.phone}`}>Call</a>

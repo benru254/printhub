@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react';
 import { formatMoney } from '@engine';
-import { api, formatWhen } from '../lib/api.js';
-import { customer, keyFor, accessQuery, accessBody } from '../lib/customer.js';
+import { api, formatWhen, staffToken } from '../lib/api.js';
+import { customer, keyFor, rememberKeys, accessQuery, accessBody } from '../lib/customer.js';
 import { loadFiles } from '../lib/loadFiles.js';
 import { waLink } from '../lib/whatsapp.js';
 import { dayText } from '../lib/days.js';
@@ -59,6 +59,8 @@ export default function TrackScreen({ code: startCode = '', linkKey = '', shop }
     try {
       const r = await api(`/orders/track/${encodeURIComponent(c)}?${accessQuery(a)}`);
       setOrder(r.order);
+      // Opened from the shop's link on a customer's phone: it belongs in their "My orders" too.
+      if (linkKey && !staffToken.get()) rememberKeys([{ ...r.order, key: linkKey }]);
     } catch (e) {
       if (!quiet) {
         setOrder(null);
@@ -193,6 +195,9 @@ export default function TrackScreen({ code: startCode = '', linkKey = '', shop }
           )}
           {actError && <p className="error">{actError}</p>}
 
+          {order.status === 'cancelled' && order.money.paid > 0 && (
+            <p className="note-warn">You paid {formatMoney(order.money.paid, order.currency)} for this cancelled order. The shop owes it back to you.</p>
+          )}
           {order.money.total > 0 && order.status !== 'cancelled' && (
             <div className="card">
               <div className="money-row">
@@ -240,7 +245,7 @@ export default function TrackScreen({ code: startCode = '', linkKey = '', shop }
           <div className="dialog-actions">
             {order.canReorder && <button type="button" className="primary" onClick={() => setReorder(true)}>Order this again</button>}
             {s.whatsapp && <a className="ghost-btn wide-btn as-btn-link" href={waLink(s.whatsapp, `Hello, about my order ${order.code}: `)} target="_blank" rel="noreferrer">Message {s.name} on WhatsApp</a>}
-            {order.money.total > 0 && <button type="button" className="ghost-btn wide-btn" onClick={() => setPrinting(true)}>{order.money.balance > 0 ? 'Print or save the invoice' : 'Print or save the receipt'}</button>}
+            {order.money.total > 0 && order.status !== 'cancelled' && <button type="button" className="ghost-btn wide-btn" onClick={() => setPrinting(true)}>{order.money.balance > 0 ? 'Print or save the invoice' : 'Print or save the receipt'}</button>}
           </div>
           <p className="start-links"><a href="#/orders">All my orders</a><span aria-hidden>·</span><a href="#/">Order something else</a></p>
 

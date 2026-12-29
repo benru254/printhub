@@ -85,6 +85,7 @@ export default function Board({ me, shop, onOpen }) {
           <div><span className="hint">Received today</span><strong>{formatMoney(till.net)}</strong></div>
           <div><span className="hint">Open orders</span><strong>{orders.length}</strong></div>
           <div className={till.owedByCustomers > 0 ? 'money-owed' : 'money-clear'}><span className="hint">Customers owe</span><strong>{formatMoney(till.owedByCustomers)}</strong></div>
+          {till.toGiveBack > 0 && <div className="money-owed"><span className="hint">To give back</span><strong>{formatMoney(till.toGiveBack)}</strong></div>}
         </div>
       )}
       <div className="lane-tabs" role="tablist" aria-label="Step">

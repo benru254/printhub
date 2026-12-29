@@ -4,11 +4,18 @@ import { makeProof } from '../lib/makeProof.js';
 import { trackUrl } from '../lib/customer.js';
 import { waLink, shopMessages } from '../lib/whatsapp.js';
 
+// The proof says what will really be printed, also when the operator changed the edge.
+function edgeText(detail, piece) {
+  if (!detail || !piece) return detail;
+  return piece.border ? detail.replace('colour to the edge', 'white border') : piece.edge === 'full' ? detail.replace('white border', 'colour to the edge') : detail;
+}
+
 // The operator's buttons when a job was opened from an order: save the print-ready file
 // to the order (no downloading and uploading by hand) and send the customer a proof.
 //   order   = ctx.order        outputs = [{ kind, label, build: async () => ({ bytes, name }) }]
+//   piece = the plan of the finished piece (white border, cropping...), so the customer approves what they get
 //   proofPages = which pages of the design the customer should see (default: front and back)
-export default function OrderOutputs({ order, job, outputs = [], disabled, shopName, proofPages }) {
+export default function OrderOutputs({ order, job, outputs = [], disabled, shopName, proofPages, piece }) {
   const [busy, setBusy] = useState('');
   const [saved, setSaved] = useState('');
   const [proofSent, setProofSent] = useState(false);
@@ -40,11 +47,12 @@ export default function OrderOutputs({ order, job, outputs = [], disabled, shopN
 
   const sendProof = () =>
     upload('proof', 'proof', async () => {
-      const pages = proofPages || (job.geometry.pageCount > 1 ? [0, 1] : [0]);
+      const pages = piece ? piece.sides.map((p) => p.index) : proofPages || (job.geometry.pageCount > 1 ? [0, 1] : [0]);
       const s = order.summary || {};
       const blob = await makeProof(job.pdf, pages, {
+        piece,
         heading: `PROOF · ${shopName} · ${order.code}`,
-        lines: [`${order.title} · ${Number(order.quantity).toLocaleString('en-KE')}`, s.detail || [s.size, s.paper].filter(Boolean).join(' · ')].filter(Boolean),
+        lines: [`${order.title} · ${Number(order.quantity).toLocaleString('en-KE')}`, edgeText(s.detail, piece) || [s.size, s.paper].filter(Boolean).join(' · ')].filter(Boolean),
       });
       return { blob, name: `${order.code}-proof.jpg` };
     }, () => setProofSent(true));

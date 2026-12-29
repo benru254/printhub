@@ -53,3 +53,14 @@ export default function QuantityPicker({ product, ladder, value, onChange, curre
     </div>
   );
 }
+
+// "1,000 costs the same as 990": nobody should pay for more and get less.
+export function SamePriceHint({ quote, onTake }) {
+  if (!quote || !quote.pricedAs || quote.pricedAs <= quote.quantity) return null;
+  const n = quote.pricedAs.toLocaleString('en-KE');
+  return (
+    <p className="ok-text same-price">
+      {n} costs the same. <button type="button" className="link-btn" onClick={() => onTake(quote.pricedAs)}>Take {n}</button>
+    </p>
+  );
+}

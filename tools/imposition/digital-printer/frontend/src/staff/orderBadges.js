@@ -4,6 +4,7 @@ export function orderBadges(o) {
   const out = [];
   const open = !['collected', 'cancelled'].includes(o.status);
   if (o.claims > 0) out.push({ text: 'Says they paid — check', tone: 'warn' });
+  if (o.status === 'cancelled' && o.paid > 0) out.push({ text: 'Give the money back', tone: 'warn' });
   if (o.proofState === 'changes' && open) out.push({ text: 'Change asked', tone: 'warn' });
   if (o.artwork === 'later' && open) out.push({ text: 'No design yet', tone: 'warn' });
   if (o.artwork === 'design' && ['new', 'checking'].includes(o.status)) out.push({ text: 'Design needed', tone: 'warn' });

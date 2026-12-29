@@ -98,7 +98,7 @@ export function getCardWarnings({ plan, geometry, imageInfo, safety }) {
   if (plan.border) {
     const b = plan.border;
     add('white-border', 'info', b.shrunk ? `White border, design at ${Math.round(b.scale * 100)}%` : 'White border',
-      `${b.shrunk ? `The design is made a little smaller so every piece has a ${fmtMm(b.mm)} mm white border and nothing is cut off.` : `The design is already white near its edges, so it is printed at its real size.`} ${b.wholeSheet ? 'The pieces use the whole sheet: cut exactly between them. There is no room for cut marks.' : 'Pieces share cut lines.'} Choose "Colour to the edge" for a full-colour design (fewer fit).`);
+      `${b.shrunk ? `The design is made a little smaller so every piece has at least ${fmtMm(b.mm)} mm of white around it and nothing is cut off.` : `The design is already white near its edges, so it is printed at its real size.`} ${layout.count === 1 && b.wholeSheet ? 'The piece is as big as the sheet, so there is nothing to cut.' : `${b.wholeSheet ? 'The pieces use the whole sheet: cut exactly between them. There is no room for cut marks.' : 'Pieces share cut lines.'} Choose "Colour to the edge" for a full-colour design (fewer fit).`}`);
   }
 
   if (!settings.marks && !plan.border && !(plan.shape && plan.shape.cutter === 'plotter')) {

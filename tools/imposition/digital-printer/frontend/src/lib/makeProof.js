@@ -1,13 +1,17 @@
 // Makes the PROOF picture the customer approves: the pages of the design as the shop will
 // print them, with the order's facts written underneath. One JPG that opens on any phone.
 
+import { drawPiece } from '../tools/cards/drawPiece.js';
+
 const W = 1200;
 const PAD = 40;
 
 //   pdf = an opened file (lib/pdfRender.js)    pages = page numbers to show (0 = first)
+//   piece = { out, sides, fits } of a cards plan: draw the finished, cut piece instead of the raw page
 //   heading = "PROOF · Shop name · PH-XXXXXX"  lines = facts to print underneath
-export async function makeProof(pdf, pages, { heading, lines = [] }) {
-  const renders = await Promise.all(pages.map((i) => pdf.render(i, 1500)));
+export async function makeProof(pdf, pages, { heading, lines = [], piece = null }) {
+  const raw = await Promise.all(pages.map((i) => pdf.render(i, 1500)));
+  const renders = piece ? raw.map((r, i) => finished(r, piece, i)) : raw;
   const labels = pages.length === 2 ? ['Front', 'Back'] : pages.map((i) => (pages.length > 1 ? `Page ${i + 1}` : ''));
   const pics = renders.map((r) => {
     const s = Math.min((W - 2 * PAD) / r.canvas.width, 1300 / r.canvas.height);
@@ -57,6 +61,16 @@ export async function makeProof(pdf, pages, { heading, lines = [] }) {
   g.fillText('Check spelling, numbers and colours. Colours on a screen can differ a little from print.', PAD, y + 20);
 
   return new Promise((resolve, reject) => c.toBlob((b) => (b ? resolve(b) : reject(new Error('The proof picture could not be made.'))), 'image/jpeg', 0.88));
+}
+
+// The piece as it is after cutting: white border, cropping and size as they will be.
+function finished(render, { out, sides, fits }, i) {
+  const k = 1500 / Math.max(out.w, out.h);
+  const canvas = document.createElement('canvas');
+  canvas.width = Math.max(1, Math.round(out.w * k));
+  canvas.height = Math.max(1, Math.round(out.h * k));
+  drawPiece(canvas.getContext('2d'), render, fits[i], sides[i], 0, 0, k);
+  return { canvas };
 }
 
 function fitText(g, text, max) {

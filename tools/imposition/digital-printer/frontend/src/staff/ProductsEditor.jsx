@@ -1,5 +1,5 @@
 import { useEffect, useMemo, useState } from 'react';
-import { priceLadder, pricingContext, formatMoney, fullPriceList, PRODUCT_GROUPS, FINISHING, sizeText } from '@engine';
+import { priceLadder, pricingContext, formatMoney, fullPriceList, PRODUCT_GROUPS, FINISHING, EDGES, productEdges, sizeText } from '@engine';
 import { api } from '../lib/api.js';
 import { store } from '../lib/storage.js';
 import ProductIcon, { PRODUCT_ICONS } from '../products/ProductIcon.jsx';
@@ -173,6 +173,9 @@ export default function ProductsEditor({ shop }) {
                   <>
                     <Pick label="Papers" options={papers} value={p.papers} onChange={(v) => change(p.id, { papers: v })} />
                     <Pick label="Colour" options={[{ value: 'colour', label: 'Colour' }, { value: 'mono', label: 'Black & white' }]} value={p.colours || ['colour']} onChange={(v) => change(p.id, { colours: v })} />
+                    {productEdges(p).length > 0 && (
+                      <Pick label="Edge of the design" hint="a white border fits more on a sheet and costs less" options={Object.keys(EDGES).map((e) => ({ value: e, label: EDGES[e] }))} value={productEdges(p)} onChange={(v) => v.length && change(p.id, { edges: v })} />
+                    )}
                     {p.kind !== 'pad' && <Pick label="Lamination" options={[{ value: 'none', label: 'None' }, { value: 'matt', label: 'Matt' }, { value: 'gloss', label: 'Gloss' }]} value={p.laminate || ['none']} onChange={(v) => change(p.id, { laminate: v })} />}
                     {p.kind === 'sheet' && (
                       <>

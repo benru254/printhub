@@ -181,6 +181,9 @@ export default function OrderDetail({ id, me, shop, onBack, onOpenInTool }) {
 
       <div className="card">
         <div className="field-label">{order.customerName}</div>
+        {order.knownName && order.knownName.toLowerCase() !== order.customerName.toLowerCase() && (
+          <p className="note-warn">This phone number is saved under “{order.knownName}”. Call to check who is ordering before you talk about other orders or debts.</p>
+        )}
         <div className="contact-row">
           <a className="ghost-btn" href={`tel:${order.customerPhone}`}>Call {order.customerPhone}</a>
           <button type="button" className="ghost-btn" onClick={() => setAgain(true)}>Order again for them</button>
@@ -305,7 +308,7 @@ export default function OrderDetail({ id, me, shop, onBack, onOpenInTool }) {
       {dialog}
       {again && (
         <ReorderDialog
-          order={{ code: order.code, title: order.title, quantity: order.quantity, productId: order.productId, choice: order.recipe?.product?.choice, detail: s.detail }}
+          order={{ code: order.code, title: order.title, quantity: order.quantity, productId: order.productId, choice: order.recipe?.product?.choice, detail: s.detail, agreed: order.agreed }}
           shop={shop}
           staffOrderId={order.id}
           onClose={() => setAgain(false)}

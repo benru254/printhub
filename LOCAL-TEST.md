@@ -44,8 +44,9 @@ screen, working offline, and tracking links that open for customers outside your
 
 ## 3. First-time setup (5 minutes, on the computer)
 
-1. Open `http://localhost:5181/#/staff`. The first person to open it becomes the owner:
-   type your name, a username and a password.
+1. Open `http://localhost:5181/#/staff`. Type the **setup code**, your name, a username and a
+   password. The setup code is 8 numbers shown in the black PrintHub window (look for
+   "SETUP CODE"). It stops a stranger from making themselves the owner. You need it once.
 2. **Shop & prices** → fill in the shop name, WhatsApp number, where customers collect,
    and **How customers pay** (your Till / Paybill / Pochi number and the deposit %). Save.
 3. Still in Shop & prices: the price list holds EXAMPLE prices. Put in yours and save.
@@ -102,6 +103,16 @@ Use the phone as the customer and the computer as the shop.
 21. Receipt & invoice books: choose duplicate, 50 per book, numbers start at 1. Order again later: the numbers carry on.
 22. On the computer tap **+ New order for a customer**: the same screens, for a walk-in or WhatsApp customer. Typing part of a phone number finds customers you already have.
 23. Business cards → "Design it for me": the design fee is added and no file is needed.
+
+**G. New in Part 11**
+
+24. Business cards: under Options you see **Edge of the design**. "Thin white border" is cheaper because more fit on an A3. Choose each one: the price changes.
+25. Posters → A3: only a white border is possible, and the screen says why. Order one, open it from the shop: it now fits on the A3 sheet.
+26. Business cards → Other → type 990: it never costs more than 1,000.
+27. On a **second phone** (or a private window) order with the SAME phone number but another name. Tap **My orders** there: only the new order shows, nothing from the first phone. In the shop, that order says which name the number is saved under.
+28. In the shop, open an order and change its price under Money. On the customer's phone tap **Order again**: your agreed price is used, and the screen says so. Switch off "Use this price again when they reorder" to stop that.
+29. Record a payment on an order, then set it to Cancelled: it says **Give back**. The board, the customer list and the order all show the same amount. Record the refund: it goes to 0.
+30. Forgot-password test: stop PrintHub, then in the `server` folder run `npm run reset-password`. It lists the usernames. Then run `npm run reset-password -- YOURNAME`: it prints a new password.
 
 If anything fails, tell Claude the step number and what you saw.
 
