@@ -48,7 +48,7 @@ export default function SendOrder({ job, tool, title, quantity, recipe, summary,
       f.append('clientKey', key.current);
       f.append('file', new Blob([job.bytes], { type: 'application/pdf' }), `${job.name}.pdf`);
       const counter = !!staffToken.get(); // staff sending it for a customer at the counter
-      const r = await api('/orders', { method: 'POST', form: f, auth: counter });
+      const r = await api('/orders', { method: 'POST', form: f, auth: counter, customer: !counter });
       if (!counter) {
         customer.set(form);
         rememberOrder(r, title);

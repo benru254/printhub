@@ -78,9 +78,13 @@ let orderId;
 
 test('first admin: setup works once, then is closed', async () => {
   assert.equal((await call('GET', '/setup')).body.needed, true);
-  const weak = await call('POST', '/setup', { json: { name: 'Reuben', username: 'reuben', password: 'short' } });
+  const weak = await call('POST', '/setup', { json: { name: 'Reuben', username: 'reuben', password: 'short', setupCode: 'setup-test' } });
   assert.equal(weak.status, 400);
-  const ok = await call('POST', '/setup', { json: { name: 'Reuben', username: 'Reuben', password: 'secret-pass-1' } });
+  // A stranger who finds the address first does not have the code from the PrintHub window.
+  assert.equal((await call('POST', '/setup', { json: { name: 'Thief', username: 'thief', password: 'secret-pass-1' } })).status, 403);
+  assert.equal((await call('POST', '/setup', { json: { name: 'Thief', username: 'thief', password: 'secret-pass-1', setupCode: '12345678' } })).status, 403);
+  assert.equal((await call('GET', '/setup')).body.needed, true);
+  const ok = await call('POST', '/setup', { json: { name: 'Reuben', username: 'Reuben', password: 'secret-pass-1', setupCode: ' setup-test ' } });
   assert.equal(ok.status, 201);
   assert.equal(ok.body.staff.role, 'admin');
   assert.equal(ok.body.staff.username, 'reuben');
@@ -318,8 +322,8 @@ test('a product order is priced, set up and dated by the server', async () => {
   // The phone tries to send its own price, tool and quantity: all ignored.
   const r = await call('POST', '/orders', { form: productForm(CARDS, { quantity: '1', tool: 'hack', title: 'Free cards', priceSpec: JSON.stringify(SPEC), notes: 'Call me first' }) });
   assert.equal(r.status, 201, JSON.stringify(r.body));
-  // 100 cards = 5 A3 sheets x (40 card + 2 x 30 colour) = 500, cutting 110 -> 610. Deposit 50% -> 310.
-  assert.deepEqual(r.body.estimate, { total: 610, currency: 'KES', deposit: 310 });
+  // 100 cards, 16 on an A3 = 7 sheets x (40 card + 2 x 30 colour) = 700, cutting 114 -> 820. Deposit 50% -> 410.
+  assert.deepEqual(r.body.estimate, { total: 820, currency: 'KES', deposit: 410 });
   assert.ok(r.body.key.length >= 16 && r.body.customerToken && r.body.id === undefined);
   const due = new Date(r.body.dueAt);
   assert.ok(due.getDay() !== 0 && due.getTime() > Date.now() - 1000, 'ready on a day the shop is open');
@@ -327,12 +331,12 @@ test('a product order is priced, set up and dated by the server', async () => {
 
   const o = (await call('GET', '/orders?q=Wanjiru', { token: admin })).body.orders[0];
   cust.id = o.id;
-  assert.deepEqual([o.title, o.quantity, o.tool, o.productId, o.source, o.artwork, o.total], ['Business cards', 100, 'cards', 'business-cards', 'web', 'upload', 610]);
+  assert.deepEqual([o.title, o.quantity, o.tool, o.productId, o.source, o.artwork, o.total], ['Business cards', 100, 'cards', 'business-cards', 'web', 'upload', 820]);
   assert.match(o.summary.detail, /90 × 55 mm · Art card 300 gsm · colour · both sides/);
   const full = (await call('GET', `/orders/${o.id}`, { token: admin })).body.order;
   assert.deepEqual(full.recipe.base.size, { w: 90, h: 55 });
   assert.equal(full.recipe.base.copies, 100);
-  assert.equal(full.money.depositDue, 310);
+  assert.equal(full.money.depositDue, 410);
   assert.equal(full.files[0].kind, 'original');
 });
 
@@ -340,12 +344,12 @@ test('no design yet: the shop designs it (fee) or the customer sends it later', 
   assert.equal((await call('POST', '/orders', { form: productForm(CARDS, {}, null) })).status, 400); // "upload" needs a file
   const design = await call('POST', '/orders', { form: productForm(CARDS, { artwork: 'design', notes: 'Blue, with my logo' }, null) });
   assert.equal(design.status, 201, JSON.stringify(design.body));
-  assert.equal(design.body.estimate.total, 1110); // 610 + 500 design
+  assert.equal(design.body.estimate.total, 1320); // 814 + 500 design
   // A logo sent with a design request is kept as a reference, not as the design.
   const withLogo = await call('POST', '/orders', { form: productForm(CARDS, { artwork: 'design', phone: '0722 555 777', name: 'Logo Man' }, PNG) });
   const o = (await call('GET', '/orders?q=Logo', { token: admin })).body.orders[0];
   assert.equal((await call('GET', `/orders/${o.id}`, { token: admin })).body.order.files[0].kind, 'reference');
-  assert.equal(withLogo.body.estimate.total, 1110);
+  assert.equal(withLogo.body.estimate.total, 1320);
 
   const later = await call('POST', '/orders', { form: productForm({ id: 'banners', choice: { size: '1x2' } }, { artwork: 'later', delivery: 'deliver', address: 'Moi Avenue, opposite the bank' }, null) });
   assert.equal(later.status, 201, JSON.stringify(later.body));
@@ -377,24 +381,75 @@ test('products that are hidden or unknown cannot be ordered; express costs extra
 test('the customer follows the order with the link key, and sees all their orders', async () => {
   const byKey = await call('GET', `/orders/track/${cust.code}?key=${cust.key}`);
   assert.equal(byKey.status, 200);
-  assert.deepEqual(byKey.body.order.money, { total: 610, paid: 0, balance: 610, depositDue: 310 });
+  assert.deepEqual(byKey.body.order.money, { total: 820, paid: 0, balance: 820, depositDue: 410 });
   assert.equal(byKey.body.order.lines.length, 2);
   assert.equal((await call('GET', `/orders/track/${cust.code}?key=${'x'.repeat(16)}`)).status, 404);
   assert.equal((await call('GET', `/orders/track/${cust.code}?phone=0722555666`)).status, 200);
 
-  const mine = await call('GET', '/me/orders', { token: cust.token });
+  // The next order from the same phone (it sends its token) joins its account.
+  const second = await call('POST', '/orders', { token: cust.token, form: productForm({ id: 'flyers', choice: { quantity: 500 } }) });
+  assert.equal(second.status, 201, JSON.stringify(second.body));
+  const mine = await call('POST', '/me/orders', { token: cust.token, json: {} });
   assert.equal(mine.status, 200);
-  assert.equal(mine.body.customer.name, 'Wanjiru K');
-  assert.ok(mine.body.orders.length >= 3 && mine.body.orders.every((o) => o.key && o.statusText));
+  assert.deepEqual([mine.body.customer.name, mine.body.customer.phone], ['Wanjiru K', '+254722555666']);
+  assert.deepEqual(mine.body.orders.map((o) => o.code), [second.body.code, cust.code]);
+  assert.ok(mine.body.orders.every((o) => o.key && o.statusText && o.quote === undefined));
   // A customer's token is not a staff login, and a staff login is not a customer.
   assert.equal((await call('GET', '/orders', { token: cust.token })).status, 401);
-  assert.equal((await call('GET', '/me/orders', { token: admin })).status, 401);
-  assert.equal((await call('GET', '/me/orders')).status, 401);
-  // A new phone: phone number + any order code.
+  assert.equal((await call('POST', '/me/orders', { token: admin, json: {} })).status, 401);
+  assert.equal((await call('POST', '/me/orders', { json: {} })).status, 401);
+  assert.equal((await call('POST', '/me/orders', { json: { keys: 'nonsense' } })).status, 401);
+  // A new phone: phone number + an order code opens the account of that order.
   const login = await call('POST', '/me/login', { json: { phone: '0722 555 666', code: cust.code } });
   assert.equal(login.status, 200);
-  assert.ok(login.body.customerToken && login.body.orders.length >= 3);
+  assert.deepEqual(login.body.orders.map((o) => o.code), [second.body.code, cust.code]);
   assert.equal((await call('POST', '/me/login', { json: { phone: '0700 000 000', code: cust.code } })).status, 404);
+});
+
+// ---------- Part 11: nobody reaches someone else's orders ----------
+
+test('ordering with someone else\'s phone number opens nothing of theirs', async () => {
+  const victim = await call('POST', '/orders', { form: productForm(CARDS, { phone: '0790 111 000', name: 'Mary Njeri', delivery: 'deliver', address: 'Gate 14, Kilimani' }) });
+  const thief = await call('POST', '/orders', { form: productForm(CARDS, { phone: '0790 111 000', name: 'Evil Bob' }) });
+  assert.equal(thief.status, 201);
+  const seen = await call('POST', '/me/orders', { token: thief.body.customerToken, json: {} });
+  assert.deepEqual(seen.body.orders.map((o) => o.code), [thief.body.code]);
+  assert.ok(!JSON.stringify(seen.body).includes('Mary') && !JSON.stringify(seen.body).includes(victim.body.code));
+  // Phone + their own code opens their own order only.
+  const login = await call('POST', '/me/login', { json: { phone: '0790111000', code: thief.body.code } });
+  assert.deepEqual(login.body.orders.map((o) => o.code), [thief.body.code]);
+  // Mary sees hers, and keeps her name.
+  const mary = await call('POST', '/me/orders', { token: victim.body.customerToken, json: {} });
+  assert.deepEqual([mary.body.customer.name, mary.body.orders.map((o) => o.code)], ['Mary Njeri', [victim.body.code]]);
+  const list = (await call('GET', '/orders?q=0790111000'.replace('0790', '790'), { token: admin })).body.orders;
+  assert.deepEqual(list.map((o) => [o.customerName, o.knownName]).sort(), [['Evil Bob', 'Mary Njeri'], ['Mary Njeri', 'Mary Njeri']]);
+  // Her own phone may correct her name.
+  await call('POST', '/orders', { token: victim.body.customerToken, form: productForm(CARDS, { phone: '0790 111 000', name: 'Mary N. Kamau' }) });
+  const known = (await call('GET', '/customers?q=790111000', { token: admin })).body.customers;
+  assert.deepEqual(known.map((c) => c.name), ['Mary N. Kamau']);
+});
+
+test('a shared tracking link opens one order, also after "Order again"', async () => {
+  const a = await call('POST', '/orders', { form: productForm(CARDS, { phone: '0790 222 000', name: 'Peter O' }) });
+  const b = await call('POST', '/orders', { token: a.body.customerToken, form: productForm(CARDS, { phone: '0790 222 000', name: 'Peter O' }) });
+  // A friend got the link of order A and repeats it.
+  const again = await call('POST', `/orders/track/${a.body.code}/reorder`, { json: { key: a.body.key } });
+  assert.equal(again.status, 201);
+  assert.equal(again.body.customerToken, undefined);
+  const keys = [{ code: a.body.code, key: a.body.key }, { code: again.body.code, key: again.body.key }, { code: b.body.code, key: 'guess-guess-guess' }];
+  const friend = await call('POST', '/me/orders', { json: { keys } });
+  assert.deepEqual(friend.body.orders.map((o) => o.code), [again.body.code, a.body.code]);
+  // Peter's own phone sees all three, and gets his account back when he repeats an order.
+  const peter = await call('POST', `/orders/track/${b.body.code}/reorder`, { token: a.body.customerToken, json: { key: b.body.key } });
+  assert.ok(peter.body.customerToken);
+  assert.equal((await call('POST', '/me/orders', { token: a.body.customerToken, json: {} })).body.orders.length, 4);
+});
+
+test('an old token (made from the customer number) opens nothing', async () => {
+  const jwt = (await import('jsonwebtoken')).default;
+  const old = jwt.sign({ sub: 1, kind: 'customer' }, config.jwtSecret);
+  assert.equal((await call('POST', '/me/orders', { token: old, json: {} })).status, 401);
+  assert.equal((await call('GET', '/orders', { token: old })).status, 401);
 });
 
 test('proof: the customer must approve before printing', async () => {
@@ -471,12 +526,12 @@ test('a proof on a cancelled order cannot bring the order back', async () => {
 });
 
 test('"I have paid": the customer pastes the M-Pesa message, staff confirm it', async () => {
-  const sms = 'UKB7XY12QP Confirmed. Ksh310.00 sent to DISPATCH PRINT for account on 15/11/26 at 10:02 AM.';
+  const sms = 'UKB7XY12QP Confirmed. Ksh410.00 sent to DISPATCH PRINT for account on 15/11/26 at 10:02 AM.';
   const none = await call('POST', `/orders/track/${cust.code}/paid`, { json: { key: cust.key, text: 'I paid yesterday' } });
   assert.equal(none.status, 400);
   const claim = await call('POST', `/orders/track/${cust.code}/paid`, { json: { key: cust.key, text: sms } });
   assert.equal(claim.status, 201, JSON.stringify(claim.body));
-  assert.deepEqual(claim.body.order.claims.map((c) => [c.reference, c.amount, c.status]), [['UKB7XY12QP', 310, 'pending']]);
+  assert.deepEqual(claim.body.order.claims.map((c) => [c.reference, c.amount, c.status]), [['UKB7XY12QP', 410, 'pending']]);
   assert.equal(claim.body.order.money.paid, 0, 'a claim is not money yet');
   // The same code again, on this order or another one.
   assert.equal((await call('POST', `/orders/track/${cust.code}/paid`, { json: { key: cust.key, text: 'ukb7xy12qp' } })).status, 400);
@@ -489,7 +544,7 @@ test('"I have paid": the customer pastes the M-Pesa message, staff confirm it', 
   const c = order.claimList[0];
   const done = await call('POST', `/orders/${cust.id}/claims/${c.id}`, { token: admin, json: { action: 'confirm' } });
   assert.equal(done.status, 200, JSON.stringify(done.body));
-  assert.deepEqual([done.body.order.money.paid, done.body.order.money.balance, done.body.order.money.depositDue, done.body.order.claims], [310, 300, 0, 0]);
+  assert.deepEqual([done.body.order.money.paid, done.body.order.money.balance, done.body.order.money.depositDue, done.body.order.claims], [410, 410, 0, 0]);
   assert.equal(done.body.order.money.entries.at(-1).reference, 'UKB7XY12QP');
   assert.equal((await call('POST', `/orders/${cust.id}/claims/${c.id}`, { token: admin, json: { action: 'confirm' } })).status, 400); // only once
 
@@ -497,7 +552,7 @@ test('"I have paid": the customer pastes the M-Pesa message, staff confirm it', 
   await call('POST', `/orders/track/${cust.code}/paid`, { json: { key: cust.key, text: 'ZZZ9ZZZ9ZZ', amount: 300 } });
   const list = (await call('GET', `/orders/${cust.id}`, { token: admin })).body.order.claimList;
   const rejected = await call('POST', `/orders/${cust.id}/claims/${list.at(-1).id}`, { token: admin, json: { action: 'reject' } });
-  assert.equal(rejected.body.order.money.paid, 310);
+  assert.equal(rejected.body.order.money.paid, 410);
   const t = (await call('GET', `/orders/track/${cust.code}?key=${cust.key}`)).body.order;
   assert.ok(t.events.some((e) => e.kind === 'claim' && e.action === 'rejected'));
   assert.equal((await call('POST', `/orders/track/${cust.code}/paid`, { json: { key: cust.key, text: 'ZZZ9ZZZ9ZZ', amount: 300 } })).status, 201);
@@ -507,7 +562,7 @@ test('an order that is not fully paid is only handed over on purpose', async () 
   await call('PATCH', `/orders/${cust.id}`, { token: admin, json: { status: 'ready' } });
   const stop = await call('PATCH', `/orders/${cust.id}`, { token: admin, json: { status: 'collected' } });
   assert.equal(stop.status, 409);
-  assert.deepEqual([stop.body.needs, stop.body.balance], ['allowOwing', 300]);
+  assert.deepEqual([stop.body.needs, stop.body.balance], ['allowOwing', 410]);
   const go = await call('PATCH', `/orders/${cust.id}`, { token: admin, json: { status: 'collected', allowOwing: true } });
   assert.equal(go.status, 200);
   assert.ok(go.body.order.events.some((e) => e.kind === 'note' && /still to pay/.test(e.data.text)));
@@ -515,7 +570,7 @@ test('an order that is not fully paid is only handed over on purpose', async () 
   const owing = (await call('GET', '/customers?filter=owing', { token: admin })).body.customers;
   const w = owing.find((c) => c.name === 'Wanjiru K');
   assert.ok(w && w.owes >= 300 && w.orders >= 3);
-  assert.ok(owing.every((c) => c.owes > 0));
+  assert.ok(owing.every((c) => c.owes > 0 || c.giveBack > 0));
   const one = (await call('GET', `/customers/${w.id}`, { token: admin })).body.customer;
   assert.ok(one.orders.length >= 3 && one.orders[0].total > 0);
 });
@@ -524,8 +579,8 @@ test('order again: same job, today\'s price, the same design, no second design f
   const again = await call('POST', `/orders/track/${cust.code}/reorder`, { json: { key: cust.key, quantity: 200, clientKey: 'reorder-key-0123456789' } });
   assert.equal(again.status, 201, JSON.stringify(again.body));
   assert.notEqual(again.body.code, cust.code);
-  // 200 cards = 10 sheets x 100 = 1000 + cutting 120 = 1120
-  assert.equal(again.body.estimate.total, 1120);
+  // 200 cards = 13 sheets x 100 = 1300 + cutting 126 -> 1430
+  assert.equal(again.body.estimate.total, 1430);
   const twice = await call('POST', `/orders/track/${cust.code}/reorder`, { json: { key: cust.key, quantity: 200, clientKey: 'reorder-key-0123456789' } });
   assert.deepEqual([twice.status, twice.body.code], [200, again.body.code]);
   const o = (await call('GET', '/orders?q=Wanjiru&status=new', { token: admin })).body.orders.find((x) => x.code === again.body.code);
@@ -574,4 +629,55 @@ test('open orders are listed soonest-needed first; the local address is for staf
   const local = await call('GET', '/local', { token: admin });
   assert.equal(local.status, 200);
   assert.ok(Array.isArray(local.body.addresses) && ['postgres', 'built-in'].includes(local.body.database));
+});
+
+// ---------- Part 11: agreed prices, one rule for who owes what ----------
+
+const orderIdOf = async (code) => (await call('GET', `/orders?status=all&q=${code}`, { token: admin })).body.orders[0].id;
+
+test('a price the shop agreed is used again for "Order again"', async () => {
+  const first = await call('POST', '/orders', { form: productForm(CARDS, { phone: '0790 333 000', name: 'Loyal Lucy' }) });
+  const id = await orderIdOf(first.body.code);
+  await call('PUT', `/orders/${id}/price`, { token: admin, json: { amount: 600, note: 'Regular customer' } });
+  const seen = (await call('GET', `/orders/track/${first.body.code}?key=${first.body.key}`)).body.order;
+  assert.deepEqual(seen.agreed, { total: 600, listTotal: 820, from: first.body.code });
+  const again = await call('POST', `/orders/track/${first.body.code}/reorder`, { json: { key: first.body.key } });
+  assert.equal(again.body.estimate.total, 600);
+  // And again from the repeated order: the agreement travels along.
+  const third = await call('POST', `/orders/track/${again.body.code}/reorder`, { json: { key: again.body.key } });
+  assert.equal(third.body.estimate.total, 600);
+  // Twice as many: the same discount, never the same money.
+  const more = await call('POST', `/orders/track/${first.body.code}/reorder`, { json: { key: first.body.key, quantity: 200 } });
+  assert.ok(more.body.estimate.total > 600 && more.body.estimate.total < 1430, String(more.body.estimate.total));
+  // "Only this time": the next order is at the price list.
+  await call('PUT', `/orders/${id}/price`, { token: admin, json: { amount: 600, keep: false } });
+  assert.equal((await call('GET', `/orders/track/${first.body.code}?key=${first.body.key}`)).body.order.agreed, null);
+  const list = await call('POST', `/orders/track/${first.body.code}/reorder`, { json: { key: first.body.key } });
+  assert.equal(list.body.estimate.total, 820);
+});
+
+test('the customer list and the till always agree, also after cancelling a paid order', async () => {
+  const phone = '0790 444 000';
+  const a = await call('POST', '/orders', { form: productForm(CARDS, { phone, name: 'Cancel Carol' }) });
+  const b = await call('POST', '/orders', { form: productForm(CARDS, { phone, name: 'Cancel Carol' }) });
+  const idA = await orderIdOf(a.body.code);
+  await call('POST', `/orders/${idA}/payments`, { token: admin, json: { amount: 400, method: 'cash' } });
+  await call('PATCH', `/orders/${idA}`, { token: admin, json: { status: 'cancelled' } });
+  const carol = (await call('GET', '/customers?q=790444000', { token: admin })).body.customers[0];
+  assert.deepEqual([carol.owes, carol.giveBack], [820, 400]); // order B still owes; order A's money goes back
+  const page = (await call('GET', `/customers/${carol.id}`, { token: admin })).body.customer;
+  assert.deepEqual([page.owes, page.giveBack], [820, 400]);
+  assert.ok(b.body.code);
+  const sum = async () => (await call('GET', '/money/summary', { token: admin })).body.summary;
+  const all = async () => (await call('GET', '/customers?filter=owing&limit=500', { token: admin })).body.customers;
+  const add = (rows, k) => Math.round(rows.reduce((t, c) => t + c[k], 0) * 100) / 100;
+  let till = await sum();
+  let rows = await all();
+  assert.deepEqual([till.owedByCustomers, till.toGiveBack], [add(rows, 'owes'), add(rows, 'giveBack')]);
+  // Give the money back: nothing is left to give.
+  await call('POST', `/orders/${idA}/payments`, { token: admin, json: { kind: 'refund', amount: 400, method: 'cash' } });
+  till = await sum();
+  rows = await all();
+  assert.deepEqual([till.owedByCustomers, till.toGiveBack], [add(rows, 'owes'), add(rows, 'giveBack')]);
+  assert.equal(rows.find((c) => c.id === carol.id).giveBack, 0);
 });

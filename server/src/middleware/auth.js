@@ -11,12 +11,13 @@ export function signToken(staff) {
   return jwt.sign({ sub: staff.id, role: staff.role, kind: 'staff' }, config.jwtSecret, { expiresIn: `${TOKEN_HOURS}h` });
 }
 
-// Customers have no password. After their first order the phone keeps this token, which
-// only lets it see and repeat that customer's own orders. It can never be used as staff.
+// Customers have no password. With its first order a phone gets an ACCOUNT: a random id that
+// belongs to that phone. This token only opens the orders of that account. It is never tied
+// to a phone number, because anyone can type someone else's number. It can never be used as staff.
 const CUSTOMER_DAYS = 365;
 
-export function signCustomerToken(customerId) {
-  return jwt.sign({ sub: customerId, kind: 'customer' }, config.jwtSecret, { expiresIn: `${CUSTOMER_DAYS}d` });
+export function signAccountToken(account) {
+  return jwt.sign({ sub: account, kind: 'account' }, config.jwtSecret, { expiresIn: `${CUSTOMER_DAYS}d` });
 }
 
 function bearer(req) {
@@ -24,30 +25,21 @@ function bearer(req) {
   return header.startsWith('Bearer ') ? header.slice(7) : null;
 }
 
-export function requireCustomer(req, _res, next) {
-  try {
-    const payload = jwt.verify(bearer(req) || '', config.jwtSecret);
-    if (payload.kind !== 'customer') throw new Error('not a customer token');
-    req.customerId = Number(payload.sub);
-    next();
-  } catch {
-    next(unauthorized('Enter your phone number and an order code to see your orders.'));
-  }
-}
-
-// For addresses customers and staff both use (sending an order): notes who is logged in, never refuses.
-export async function optionalStaff(req, _res, next) {
+// For addresses customers and staff both use: notes who is asking, never refuses.
+//   req.staff   = a logged-in staff member      req.account = the account of a customer's phone
+export async function whoIsAsking(req, _res, next) {
   try {
     const token = bearer(req);
     if (token) {
       const payload = jwt.verify(token, config.jwtSecret);
-      if (payload.kind !== 'customer') {
+      if (payload.kind === 'account') req.account = String(payload.sub);
+      else if (payload.kind === 'staff') {
         const staff = await get('SELECT id, name, username, role, active FROM staff WHERE id = $1', [payload.sub]);
         if (staff && staff.active) req.staff = staff;
       }
     }
   } catch {
-    // not logged in: carry on as a customer
+    // not logged in: carry on as a new customer
   }
   next();
 }
@@ -62,7 +54,7 @@ export async function requireStaff(req, _res, next) {
     } catch {
       throw unauthorized('Your login has expired. Please log in again.');
     }
-    if (payload.kind === 'customer') throw unauthorized(); // a customer's token is never a staff login
+    if (payload.kind !== 'staff') throw unauthorized(); // a customer's token is never a staff login
     const staff = await get('SELECT id, name, username, role, active FROM staff WHERE id = $1', [payload.sub]);
     if (!staff || !staff.active) throw unauthorized('This account is not active.');
     req.staff = staff;

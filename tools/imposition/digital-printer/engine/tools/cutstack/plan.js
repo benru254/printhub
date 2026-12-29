@@ -17,7 +17,7 @@ export function defaultMode(geometry) {
   return geometry.pageCount > 2 ? 'pages' : 'number';
 }
 
-export function planCutStack({ geometry, base, overrides = {}, customSheets = [], printer, inkTouches = false, numbering = {}, mode }) {
+export function planCutStack({ geometry, base, overrides = {}, customSheets = [], printer, inkTouches = false, inkNear = false, numbering = {}, mode }) {
   const m = mode || defaultMode(geometry);
   const n = { ...NUMBERING_DEFAULTS, ...numbering };
 
@@ -31,6 +31,7 @@ export function planCutStack({ geometry, base, overrides = {}, customSheets = []
     customSheets,
     printer,
     inkTouches,
+    inkNear,
   });
 
   const perSheet = cards.layout.count;

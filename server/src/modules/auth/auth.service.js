@@ -1,5 +1,7 @@
 // Logging in, the first admin, and changing your own password.
+import crypto from 'node:crypto';
 import bcrypt from 'bcryptjs';
+import { config } from '../../config.js';
 import { get, run, transaction } from '../../db.js';
 import { badRequest, unauthorized, forbidden } from '../../lib/errors.js';
 import { signToken } from '../../middleware/auth.js';
@@ -25,8 +27,17 @@ export async function setupNeeded() {
   return row.n === 0;
 }
 
-// The very first account. Only works while there are no staff at all.
-export async function createFirstAdmin({ name, username, password }) {
+function rightSetupCode(typed) {
+  const hash = (v) => crypto.createHash('sha256').update(String(v || '').replace(/\s/g, '')).digest();
+  return crypto.timingSafeEqual(hash(typed), hash(config.setupCode));
+}
+
+// The very first account. Only works while there are no staff at all, and only with the
+// setup code shown in the window where PrintHub runs.
+export async function createFirstAdmin({ name, username, password, setupCode }) {
+  if (await setupNeeded() && !rightSetupCode(setupCode)) {
+    throw forbidden('Wrong setup code. It is shown in the window where PrintHub is running.');
+  }
   const u = cleanUsername(username);
   checkPassword(password);
   if (!String(name || '').trim()) throw badRequest('Please enter your name.');

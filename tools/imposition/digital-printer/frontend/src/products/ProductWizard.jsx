@@ -1,14 +1,14 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   cleanChoice, priceProduct, priceLadder, pricingContext, depositFor, checkArtwork, readPdfGeometry, formatMoney,
-  readyDate, findMaterial, FINISHING,
+  readyDate, findMaterial, FINISHING, edgeOptions, productEdges, EDGES,
 } from '@engine';
 import { api, staffToken } from '../lib/api.js';
 import { loadFiles } from '../lib/loadFiles.js';
 import { customer, rememberOrder } from '../lib/customer.js';
 import { dayText, unitText } from '../lib/days.js';
 import ProductIcon from './ProductIcon.jsx';
-import QuantityPicker from './QuantityPicker.jsx';
+import QuantityPicker, { SamePriceHint } from './QuantityPicker.jsx';
 import ArtworkPicker from './ArtworkPicker.jsx';
 import OrderDone from './OrderDone.jsx';
 import { Choice, SizePicker } from './wizardParts.jsx';
@@ -47,6 +47,12 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
   const extras = { artwork, speed, delivery };
   const quote = useMemo(() => priceProduct(product, choice, ctx, extras), [product, choice, ctx, artwork, speed, delivery]); // eslint-disable-line react-hooks/exhaustive-deps
   const ladder = useMemo(() => priceLadder(product, choice, ctx), [product, choice, ctx]);
+  // Edges this shop can really print at this size, each with its own price (a white border fits more on a sheet).
+  const edges = useMemo(
+    () => edgeOptions(product, choice, ctx).map((o) => ({ ...o, total: priceProduct(product, { ...choice, edge: o.edge }, ctx).total })),
+    [product, choice, ctx]
+  );
+  const edge = quote.choice.edge;
   const check = useMemo(
     () => (file && artwork === 'upload' ? checkArtwork({ product, choice, geometry: file.geometry, imageInfo: file.loaded.imageInfo }) : null),
     [file, artwork, product, choice]
@@ -132,7 +138,7 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
       f.append('address', address);
       f.append('clientKey', key.current);
       if (file && artwork !== 'later') f.append('file', new Blob([file.loaded.bytes], { type: 'application/pdf' }), `${file.name}.pdf`);
-      const r = await api('/orders', { method: 'POST', form: f, auth: counter });
+      const r = await api('/orders', { method: 'POST', form: f, auth: counter, customer: !counter });
       if (!counter) {
         customer.set(who);
         rememberOrder(r, product.name);
@@ -155,7 +161,7 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
   const standardDay = dayText(readyDate(new Date(), quote.standardDays ?? quote.days, closed));
   const expressDay = quote.express.offered ? dayText(readyDate(new Date(), quote.express.days, closed)) : '';
   const hasOptions = product.kind !== 'area'
-    ? product.papers.length > 1 || (product.sides || []).length > 1 || (product.colours || []).length > 1 || (product.laminate || []).length > 1 || product.kind !== 'sheet'
+    ? productEdges(product).length > 1 || product.papers.length > 1 || (product.sides || []).length > 1 || (product.colours || []).length > 1 || (product.laminate || []).length > 1 || product.kind !== 'sheet'
     : product.materials.length > 1 || (product.finishing || []).length > 0;
 
   return (
@@ -178,6 +184,7 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
       <section className="card">
         <h2 className="step-title">How many {product.unit}?</h2>
         <QuantityPicker product={product} ladder={ladder} value={choice.quantity} onChange={(quantity) => set({ quantity })} currency={currency} />
+        <SamePriceHint quote={quote} onTake={(quantity) => set({ quantity })} />
         {quote.route === 'offset' && <p className="hint">Big runs are printed on our offset press: a much lower price each, {pl.offset.extraDays} more working days.</p>}
       </section>
 
@@ -221,6 +228,19 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
                     onChange={(e) => setChoice((c) => ({ ...c, numberFrom: e.target.value }))} onBlur={() => set({})} />
                   <p className="hint">This order: No. {quote.choice.numberFrom} to {quote.choice.numberFrom + choice.quantity * choice.sets - 1}. When you order again we carry on from there.</p>
                 </>
+              )}
+              {edges.length > 1 && (
+                <>
+                  <div className="field-label">Edge of the design</div>
+                  <Choice label="Edge of the design" columns={2} value={edge} onChange={(v) => set({ edge: v })}
+                    options={edges.map((o) => ({ value: o.edge, label: EDGES[o.edge], sub: o.total > 0 ? formatMoney(o.total, currency) : '' }))} />
+                  <p className="hint">{edge === 'border'
+                    ? 'A thin strip of white paper stays around the design. More fit on a sheet, so it costs less. Nothing is cut off: a full-colour design is made a little smaller.'
+                    : 'The colour runs right up to the cut edge. The printer needs spare space around each one, so fewer fit on a sheet.'}</p>
+                </>
+              )}
+              {edges.length === 1 && edge === 'border' && productEdges(product).includes('full') && (
+                <p className="hint">This size is printed with a thin white border: it is as big as our sheet, and the printer cannot print the very edge of the paper.</p>
               )}
               {product.papers.length > 1 && (
                 <>

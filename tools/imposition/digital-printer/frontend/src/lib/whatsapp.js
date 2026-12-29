@@ -11,6 +11,11 @@ export function shopMessages(order, link, shopName) {
   const hi = `Hello ${first(order.customerName)},`;
   const what = `${order.title} (${order.quantity})`;
   const bal = order.money ? order.money.balance : 0;
+  // A cancelled order: nothing to approve, collect or pay. Only say so, and what goes back.
+  if (order.status === 'cancelled') {
+    const back = order.money ? order.money.paid : 0;
+    return [{ id: 'cancelled', label: 'Order cancelled', text: `${hi} your order ${order.code} (${what}) is cancelled.${back > 0 ? ` We owe you ${formatMoney(back)}. How shall we send it back?` : ''} ${shopName}` }];
+  }
   const list = [
     { id: 'proof', label: 'Proof is ready', text: `${hi} the proof of your ${what} is ready. Please check it and tap Approve so we can print: ${link}` },
     { id: 'ready', label: 'Ready to collect', text: `${hi} your ${what} is ready${order.delivery === 'deliver' ? ' and will be delivered' : ' to collect'}.${bal > 0 ? ` Balance to pay: ${formatMoney(bal)}.` : ''} Order ${order.code}. ${shopName}` },

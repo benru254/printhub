@@ -4,21 +4,25 @@
 //
 // How it decides:
 //   1. Work out how the job is made: how many pieces fit on the shop's sheet, how many sheets.
+//      This asks the SAME planners the operator's tools use (planCards, planBooklet), so the
+//      sheets that are priced are the sheets that get printed.
 //   2. Price it on the digital printer from the price list.
 //   3. Big quantity and the product allows it: price it on the offset press too and keep the
 //      cheaper one ("route"). The customer just sees the lower price and the later date.
 //   4. A product with its own price table (100 = 500, 500 = 1,500...) uses the table for the
 //      standard options; other options add or remove what they cost.
-//   5. Add the extras: design help, express, delivery.
+//   5. Ordering more never costs less: 990 is never dearer than 1,000.
+//   6. Add the extras: design help, express, delivery.
 
-import { computeStepRepeat } from '../tools/cards/layout.js';
+import { planCards } from '../tools/cards/plan.js';
+import { CARD_DEFAULTS } from '../tools/cards/settings.js';
+import { planBooklet } from '../tools/booklet/plan.js';
 import { eyeletCount } from '../tools/largeformat/finish.js';
-import { DEFAULT_PRINTER, effectiveMargins, normalizePrinter } from './printers.js';
-import { getSheet, orientSheet } from './sheets.js';
+import { DEFAULT_PRINTER, normalizePrinter } from './printers.js';
+import { getSheet } from './sheets.js';
 import { quotePrice, fullPriceList, findPaper, findMaterial, roundUp, num, money, A3_AREA } from './pricing.js';
-import { cleanChoice, defaultChoice, choiceText, choiceSizeName, sizeText } from './catalogue.js';
+import { cleanChoice, defaultChoice, choiceText, choiceSizeName, sizeText, productEdges } from './catalogue.js';
 
-export const STANDARD_BLEED_MM = 3;
 export const MAX_STAPLED = 64;
 
 // Everything pricing needs to know about the shop, in one object.
@@ -27,49 +31,102 @@ export function pricingContext({ priceList, printers = [], customSheets = [] } =
   return { priceList: fullPriceList(priceList), printer: normalizePrinter(printer), customSheets: customSheets || [] };
 }
 
-// How many w × h pieces a shop gets out of one sheet, for PRICING.
-// Shops quote the economical way: 4 A5 flyers from an A3 sheet, 21 business cards.
-// So the best of three layouts counts: with bleed and cut marks, edge to edge inside the
-// printer margins, and edge to edge on the whole sheet (the operator prints those with a
-// thin white edge or a slightly smaller design). The operator's tool then makes the real layout.
-export function piecesPerSheet({ w, h, sheetW, sheetH, margins }) {
-  const b = STANDARD_BLEED_MM;
-  const grid = (m, gap, bleed, marks) => computeStepRepeat({ sheetW, sheetH, itemW: w, itemH: h, margins: m, gap, bleed, marks, allowRotate: true }).count;
-  const withBleed = grid(margins, b * 2, b, true);
-  const tight = grid(margins, 0, 0, false);
-  const whole = grid(0, 0, 0, false);
-  const count = Math.max(withBleed, tight, whole);
-  return { count, bleed: count > 0 && count === withBleed, fullSheet: count === 1 && withBleed === 0 && tight === 0 };
+// ---------- how many fit ----------
+
+const fakePages = (w, h, n) => ({
+  pageCount: n, sizeGroups: [{}],
+  pages: Array.from({ length: n }, (_, index) => ({ index, rotation: 0, bleedMm: 0, trimMm: { w, h } })),
+});
+
+// The settings an operator's cards or numbering tool starts from for this piece.
+function pieceBase(product, c) {
+  const plotter = product.cut === 'contour';
+  return {
+    size: { w: c.w, h: c.h },
+    fitMode: 'fill',
+    // Stickers are cut a little inside the colour, so they always get bleed.
+    edge: plotter ? 'full' : c.edge || 'full',
+    ...(plotter ? { cutter: 'plotter', shape: product.shape || 'rect' } : {}),
+  };
 }
 
-// The shop's sheet for a piece: the printer's usual sheet, or a bigger one when it does not fit.
-export function sheetForPiece({ w, h }, ctx, twoSided = false) {
-  const { printer, customSheets } = ctx;
-  const margins = effectiveMargins(printer, { twoSided });
+// The shop's usual sheet first, then the others from big to small.
+function sheetIds({ printer, customSheets }) {
   const area = (id) => {
     const s = getSheet(id, customSheets);
     return s.w * s.h;
   };
-  const ids = [printer.defaultSheet, ...printer.sheets.filter((id) => id !== printer.defaultSheet).sort((a, b) => area(b) - area(a))];
-  for (const id of ids) {
-    const sheet = orientSheet(getSheet(id, customSheets), printer.orientation);
-    const fit = piecesPerSheet({ w, h, sheetW: sheet.w, sheetH: sheet.h, margins });
-    if (fit.count) return { sheet, ...fit };
+  return [printer.defaultSheet, ...printer.sheets.filter((id) => id !== printer.defaultSheet).sort((a, b) => area(b) - area(a))];
+}
+
+// Tries the shop's sheets in order with a planner; the first sheet that takes the piece wins.
+// Remembered per shop (ctx), because one screen asks for the same piece many times.
+function firstFit(ctx, key, plan) {
+  const memo = ctx.fits || (ctx.fits = new Map());
+  if (!memo.has(key)) {
+    let found = null;
+    for (const id of sheetIds(ctx)) {
+      const p = plan(id);
+      if (p.layout.count) {
+        found = { count: p.layout.count, sheet: p.sheet, sheetId: id, border: p.border || null };
+        break;
+      }
+    }
+    memo.set(key, found);
   }
-  return null;
+  return memo.get(key);
+}
+
+// How a flat piece is laid out: exactly what the cards tool will do with it.
+export function fitPiece(product, c, ctx, sides = 1) {
+  const base = pieceBase(product, c);
+  return firstFit(ctx, `p|${c.w}|${c.h}|${sides}|${base.edge}|${base.cutter || ''}|${base.shape || ''}`, (sheet) =>
+    planCards({
+      geometry: fakePages(c.w, c.h, sides), printer: ctx.printer, customSheets: ctx.customSheets,
+      base: { ...CARD_DEFAULTS, ...base, sheet, orientation: ctx.printer.orientation },
+    }));
+}
+
+// How the open spread of a booklet is laid out: exactly what the booklet tool will do.
+function fitBooklet(c, ctx) {
+  return firstFit(ctx, `b|${c.w}|${c.h}`, (sheet) =>
+    planBooklet({
+      geometry: fakePages(c.w, c.h, 4), printer: ctx.printer, customSheets: ctx.customSheets,
+      base: { ...CARD_DEFAULTS, sheet, orientation: ctx.printer.orientation }, booklet: { ups: 'max' },
+    }));
+}
+
+/**
+ * The edges this product can really have on this shop's printer, e.g. an A3 poster on an A3
+ * printer can only have a white border. [{ edge, count }], the product's own order.
+ */
+export function edgeOptions(product, rawChoice, ctx) {
+  const c = cleanChoice(product, rawChoice);
+  return productEdges(product)
+    .map((edge) => ({ edge, count: (fitPiece(product, { ...c, edge }, ctx, c.sides || 1) || { count: 0 }).count }))
+    .filter((o) => o.count > 0);
+}
+
+// A cleaned choice that this shop can really make (see edgeOptions).
+export function settleChoice(product, rawChoice, ctx) {
+  const c = cleanChoice(product, rawChoice);
+  if (!c.edge) return c;
+  const can = edgeOptions(product, c, ctx);
+  return !can.length || can.some((o) => o.edge === c.edge) ? c : { ...c, edge: can[0].edge };
 }
 
 // ---------- how each kind of product is made (digital) ----------
 
 function sheetJob(product, c, ctx) {
-  const fit = sheetForPiece(c, ctx, c.sides === 2);
+  const fit = fitPiece(product, c, ctx, c.sides);
   if (!fit) return null;
   const sheets = Math.ceil(c.quantity / fit.count);
+  const uncut = fit.count === 1 && fit.border && fit.border.wholeSheet; // the piece IS the sheet
   return {
-    ups: fit.count, sheets, sheet: fit.sheet,
+    ups: fit.count, sheets, sheet: fit.sheet, sheetId: fit.sheetId,
     spec: {
       groups: [{ label: 'Printing', sheets, sheetW: fit.sheet.w, sheetH: fit.sheet.h, sides: c.sides, sticker: !!product.sticker }],
-      cut: fit.fullSheet ? 'none' : product.cut || 'guillotine',
+      cut: uncut ? 'none' : product.cut || 'guillotine',
     },
   };
 }
@@ -78,31 +135,32 @@ function bookletJob(product, c, ctx) {
   const glued = product.binding === 'glue' || c.pages > MAX_STAPLED;
   // Stapled: the cover is the outside 4 pages of the file. Glued: the cover wraps around the pages.
   const inside = glued || !c.cover ? c.pages : c.pages - 4;
-  const piece = glued ? { w: c.w, h: c.h } : { w: 2 * c.w, h: c.h }; // glued = single leaves, stapled = spreads
-  const fit = sheetForPiece(piece, ctx, true);
+  const fit = fitBooklet(c, ctx); // both kinds are printed as open spreads, 4 pages on a sheet of paper
   if (!fit) return null;
-  const perCopy = Math.ceil(inside / (glued ? 2 : 4));
-  const sheets = Math.ceil((c.quantity * perCopy) / fit.count);
+  const sheets = Math.ceil(c.quantity / fit.count) * Math.ceil(inside / 4);
   const groups = [];
   if (sheets) groups.push({ label: 'Inside pages', sheets, sheetW: fit.sheet.w, sheetH: fit.sheet.h, sides: 2, paper: c.paper, noLaminate: true });
   if (c.cover) {
     const spine = glued ? Math.ceil(c.pages / 2) * 0.1 : 0;
-    const coverFit = sheetForPiece({ w: 2 * c.w + spine, h: c.h }, ctx, !glued) || { sheet: fit.sheet, count: 1 };
+    const flat = { kind: 'sheet', cut: 'guillotine' };
+    const coverFit = glued ? fitPiece(flat, { w: 2 * c.w + spine, h: c.h, edge: 'border' }, ctx, 1) : fit;
+    const cover = coverFit || { sheet: fit.sheet, count: 1 };
     groups.push({
-      label: 'Cover', sheets: Math.ceil(c.quantity / coverFit.count), sheetW: coverFit.sheet.w, sheetH: coverFit.sheet.h,
+      label: 'Cover', sheets: Math.ceil(c.quantity / cover.count), sheetW: cover.sheet.w, sheetH: cover.sheet.h,
       sides: glued ? 1 : 2, paper: product.coverPaper || 'card250',
     });
   }
-  return { ups: fit.count, sheets, sheet: fit.sheet, glued, spec: { groups, cut: 'guillotine', books: c.quantity, binding: glued ? 'glue' : 'staple' } };
+  return { ups: fit.count, sheets, sheet: fit.sheet, sheetId: fit.sheetId, glued, spec: { groups, cut: 'guillotine', books: c.quantity, binding: glued ? 'glue' : 'staple' } };
 }
 
 function padJob(product, c, ctx) {
-  const fit = sheetForPiece(c, ctx, false);
+  const fit = fitPiece(product, c, ctx, 1);
   if (!fit) return null;
   const leaves = c.quantity * c.sets * c.parts;
-  const sheets = Math.ceil(leaves / fit.count);
+  // Every copy (white, pink, yellow) is its own pile of sheets.
+  const sheets = Math.ceil((c.quantity * c.sets) / fit.count) * c.parts;
   return {
-    ups: fit.count, sheets, sheet: fit.sheet, leaves,
+    ups: fit.count, sheets, sheet: fit.sheet, sheetId: fit.sheetId, leaves,
     spec: { groups: [{ label: 'Printing', sheets, sheetW: fit.sheet.w, sheetH: fit.sheet.h, sides: 1, paper: c.paper }], cut: 'guillotine', books: c.quantity, binding: 'pad' },
   };
 }
@@ -115,14 +173,21 @@ const JOBS = { sheet: sheetJob, booklet: bookletJob, pad: padJob };
 export function offsetQuote(product, c, priceList) {
   const o = priceList.offset || {};
   if (!o.enabled || !product.offset || product.kind !== 'sheet' || c.quantity < num(o.minQuantity, 1)) return null;
-  const margins = { top: num(o.margin), right: num(o.margin), bottom: num(o.gripper), left: num(o.margin) };
-  const fit = piecesPerSheet({ w: c.w, h: c.h, sheetW: o.sheetW, sheetH: o.sheetH, margins });
+  const press = normalizePrinter({
+    ...DEFAULT_PRINTER, id: 'press', name: 'Press', press: true, sheets: ['press'], defaultSheet: 'press',
+    margins: { top: num(o.margin), right: num(o.margin), bottom: num(o.gripper), left: num(o.margin) },
+  });
+  const { layout: fit } = planCards({
+    geometry: fakePages(c.w, c.h, c.sides), printer: press,
+    customSheets: [{ id: 'press', label: 'Press', w: Math.min(o.sheetW, o.sheetH), h: Math.max(o.sheetW, o.sheetH) }],
+    base: { ...CARD_DEFAULTS, ...pieceBase(product, c), sheet: 'press', pressMarks: true, workAndTurn: true },
+  });
   if (!fit.count) return null;
   const twoSided = c.sides === 2;
   const colours = c.colour ? 4 : 1;
   // Work and turn: front and back share one set of plates; the sheet is turned over and
-  // printed again. Needs an even number of pieces on the sheet.
-  const turn = twoSided && fit.count % 2 === 0;
+  // printed again. Needs an even number of columns on the sheet.
+  const turn = twoSided && fit.cols % 2 === 0;
   const formes = twoSided && !turn ? 2 : 1;
   const plates = colours * formes;
   const good = Math.ceil(c.quantity / fit.count);
@@ -215,36 +280,72 @@ function production(product, c, ctx) {
   return digital;
 }
 
+// The price of making it: production(), or the shop's own price table when the product has one.
+function costOf(product, c, ctx) {
+  const made = production(product, c, ctx);
+  if (!made) return null;
+  const fixed = tablePrice(product.priceTable, c.quantity);
+  if (fixed == null) return made;
+  // The table is the price for the standard options. Other options add or remove what they cost.
+  const std = production(product, settleChoice(product, defaultChoice(product, c.quantity), ctx), ctx);
+  const delta = std ? money(made.net - std.net) : 0;
+  const lines = [{ label: product.name, detail: `${c.quantity} ${product.unit}`, amount: fixed }];
+  if (Math.abs(delta) >= 0.01) lines.push({ label: 'Your options', detail: choiceText(product, c, ctx.priceList), amount: delta });
+  return { ...made, net: Math.max(0, money(fixed + delta)), lines, discount: 0, discountPct: 0, fromTable: true };
+}
+
+// Bigger quantities where the price can step DOWN: the next discount step, the smallest
+// offset job, and the rows of the shop's price table.
+function cheaperSteps(product, c, ctx) {
+  const pl = ctx.priceList;
+  const steps = (product.priceTable || []).map((r) => Math.floor(Number(r.qty)));
+  if (pl.offset && pl.offset.enabled && product.offset) steps.push(Math.floor(num(pl.offset.minQuantity)));
+  const job = JOBS[product.kind];
+  if (job) {
+    const sheetsFor = (quantity) => job(product, { ...c, quantity }, ctx).spec.groups.reduce((a, g) => a + g.sheets, 0);
+    const now = sheetsFor(c.quantity);
+    for (const tier of pl.discounts || []) {
+      if (!(tier.sheets > now)) continue;
+      let lo = c.quantity;
+      let hi = c.quantity * 2;
+      while (sheetsFor(hi) < tier.sheets && hi < 1e7) hi *= 2;
+      while (hi - lo > 1) {
+        const mid = Math.floor((lo + hi) / 2);
+        if (sheetsFor(mid) >= tier.sheets) hi = mid;
+        else lo = mid;
+      }
+      steps.push(hi);
+    }
+  }
+  return [...new Set(steps)].filter((q) => q > c.quantity);
+}
+
+// Nobody should pay more for 990 than for 1,000: take the cheapest price at this quantity or above.
+function fairCost(product, c, ctx) {
+  let best = costOf(product, c, ctx);
+  if (!best) return null;
+  for (const quantity of cheaperSteps(product, c, ctx)) {
+    const more = costOf(product, { ...c, quantity }, ctx);
+    if (more && more.net < best.net - 0.005) best = { ...more, pricedAs: quantity };
+  }
+  return best;
+}
+
 /**
  * product: from the catalogue.   rawChoice: what the customer picked (cleaned here).
  * ctx: pricingContext(...)       extras: { artwork: 'upload' | 'design' | 'later', speed: 'standard' | 'express', delivery: 'collect' | 'deliver' }
  * Returns the full quote. total = 0 with onRequest = true means "the shop will tell you the price".
+ * pricedAs (when set) = the bigger quantity that costs the same: worth telling the customer.
  */
 export function priceProduct(product, rawChoice, ctx, extras = {}) {
   const pl = ctx.priceList;
-  const c = cleanChoice(product, rawChoice);
+  const c = settleChoice(product, rawChoice, ctx);
   const base = { currency: pl.currency || 'KES', choice: c, quantity: c.quantity, example: !!pl.example, productId: product.id };
-  const made = production(product, c, ctx);
+  const made = fairCost(product, c, ctx);
   if (!made) {
     return { ...base, onRequest: true, lines: [], production: 0, total: 0, each: 0, route: null, days: num(product.days, 2), express: { offered: false }, extras: [] };
   }
-
-  let { lines, net } = made;
-  let discount = made.discount;
-  let discountPct = made.discountPct;
-  let fromTable = false;
-  const fixed = tablePrice(product.priceTable, c.quantity);
-  if (fixed != null) {
-    // The table is the price for the standard options. Other options add or remove what they cost.
-    const std = production(product, defaultChoice(product, c.quantity), ctx);
-    const delta = std ? money(net - std.net) : 0;
-    net = Math.max(0, money(fixed + delta));
-    lines = [{ label: product.name, detail: `${c.quantity} ${product.unit}`, amount: fixed }];
-    if (Math.abs(delta) >= 0.01) lines.push({ label: 'Your options', detail: choiceText(product, c, pl), amount: delta });
-    discount = 0;
-    discountPct = 0;
-    fromTable = true;
-  }
+  const { lines, net, discount, discountPct, fromTable = false, pricedAs = null } = made;
 
   let productionTotal = roundUp(net, pl);
   const minimum = num(pl.minOrder);
@@ -284,6 +385,8 @@ export function priceProduct(product, rawChoice, ctx, extras = {}) {
     sheets: made.sheets || 0,
     ups: made.ups || 0,
     sheetLabel: made.sheet ? made.sheet.label : null,
+    sheetId: made.sheetId || null,
+    ...(pricedAs ? { pricedAs } : {}),
     spec: made.spec || null,
     ...(made.route === 'offset' ? { offset: { plates: made.plates, turn: made.turn, good: made.good } } : {}),
     ...(made.route === 'large' ? { sqm: made.sqm, eyelets: made.eyelets } : {}),
@@ -292,9 +395,9 @@ export function priceProduct(product, rawChoice, ctx, extras = {}) {
 
 // The price at each of the product's usual quantities, for the quantity buttons:
 // [{ quantity, total, each, route, days, saves }]. saves = % cheaper per piece than the first one.
-export function priceLadder(product, rawChoice, ctx, extras = {}) {
+export function priceLadder(product, rawChoice, ctx, extras = {}, agreed = null) {
   const rows = (product.quantities || []).map((quantity) => {
-    const q = priceProduct(product, { ...rawChoice, quantity }, ctx, { ...extras, artwork: 'upload', delivery: 'collect', speed: 'standard' });
+    const q = applyAgreed(priceProduct(product, { ...rawChoice, quantity }, ctx, { ...extras, artwork: 'upload', delivery: 'collect', speed: 'standard' }), agreed, ctx.priceList);
     return { quantity, total: q.production, each: q.each, route: q.route, days: q.days, onRequest: !!q.onRequest };
   });
   const first = rows.find((r) => r.each > 0);
@@ -305,6 +408,25 @@ export function priceLadder(product, rawChoice, ctx, extras = {}) {
 export function fromPrice(product, ctx) {
   const rows = priceLadder(product, {}, ctx).filter((r) => r.total > 0);
   return rows.length ? Math.min(...rows.map((r) => r.total)) : 0;
+}
+
+/**
+ * "Order again" at the price the shop agreed last time.
+ * agreed = { total, listTotal, from } : what the last order cost, what the price list said then, its code.
+ * The same saving is kept: agreed 450 instead of 740 stays 450, and doubles fairly for twice as many.
+ */
+export function applyAgreed(quote, agreed, priceList) {
+  if (!agreed || !(agreed.listTotal > 0) || !(agreed.total > 0) || !(quote.total > 0)) return quote;
+  const list = quote.listTotal || quote.total;
+  const total = Math.abs(list - agreed.listTotal) < 0.01 ? agreed.total : roundUp((list * agreed.total) / agreed.listTotal, priceList);
+  if (Math.abs(total - list) < 0.01) return quote;
+  return {
+    ...quote,
+    listTotal: list, total, agreedFrom: agreed.from || null,
+    lines: [...quote.lines, { label: 'Agreed price', detail: agreed.from ? `as on order ${agreed.from}` : '', amount: money(total - list) }],
+    ...(quote.production !== undefined ? { production: money(quote.production + total - list) } : {}),
+    ...(quote.quantity ? { each: money((quote.production !== undefined ? quote.production + total - list : total) / quote.quantity) } : {}),
+  };
 }
 
 // The deposit the shop asks for before printing (rounded up like every price).
@@ -323,23 +445,23 @@ export function productRecipe(product, choice, quote) {
   if (product.kind === 'area') {
     return { ...common, tool: 'largeformat', base: { w: c.w, h: c.h, material: c.material, finish: c.finish || {}, copies: c.quantity } };
   }
-  const size = { w: c.w, h: c.h };
+  // The same sheet and settings the price was worked out with.
+  const sheet = quote && quote.sheetId ? { sheet: quote.sheetId } : {};
   if (product.kind === 'booklet') {
     const glued = product.binding === 'glue' || c.pages > MAX_STAPLED;
+    const size = { size: { w: c.w, h: c.h }, fitMode: 'fill', ...sheet };
     return glued
-      ? { ...common, tool: 'perfectbound', base: { size, fitMode: 'fill' }, extra: { book: { copies: c.quantity } } }
-      : { ...common, tool: 'booklet', base: { size, fitMode: 'fill' }, extra: { booklet: { copies: c.quantity } } };
+      ? { ...common, tool: 'perfectbound', base: size, overrides: {}, extra: { book: { copies: c.quantity, ups: 'max' } } }
+      : { ...common, tool: 'booklet', base: size, overrides: {}, extra: { booklet: { copies: c.quantity, ups: 'max' } } };
   }
   if (product.kind === 'pad') {
     return {
-      ...common, tool: 'cutstack', base: { size, fitMode: 'fill', copies: c.quantity * c.sets },
+      ...common, tool: 'cutstack', base: { ...pieceBase(product, c), ...sheet, copies: c.quantity * c.sets }, overrides: {},
       extra: { mode: 'number', numbering: { start: c.numberFrom, count: c.quantity * c.sets, parts: c.parts, perBook: c.sets } },
     };
   }
-  const plotter = product.cut === 'contour';
   return {
-    ...common, tool: 'cards',
-    base: { size, fitMode: 'fill', copies: c.quantity, ...(plotter ? { cutter: 'plotter', shape: product.shape || 'rect' } : {}) },
+    ...common, tool: 'cards', base: { ...pieceBase(product, c), ...sheet, copies: c.quantity }, overrides: {},
     ...(quote && quote.route === 'offset' ? { route: 'offset' } : {}),
   };
 }

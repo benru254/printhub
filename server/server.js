@@ -7,6 +7,7 @@ import { config, usingPostgres } from './src/config.js';
 import { pool } from './src/db.js';
 import { migrate } from './src/schema.js';
 import { createApp, lanAddresses } from './src/app.js';
+import { setupNeeded } from './src/modules/auth/auth.service.js';
 
 try {
   await pool.query('SELECT 1');
@@ -17,6 +18,7 @@ try {
   process.exit(1);
 }
 await migrate();
+const needsOwner = await setupNeeded();
 
 const app = createApp();
 const appBuilt = fs.existsSync(path.resolve(path.dirname(fileURLToPath(import.meta.url)), '../tools/imposition/digital-printer/dist/index.html'));
@@ -32,6 +34,10 @@ const server = app.listen(config.port, () => {
   }
   line('Database:', usingPostgres ? 'PostgreSQL (DATABASE_URL)' : `built-in, kept in ${path.join(config.dataDir, 'db')}`);
   line('Customer files:', config.uploadDir);
+  if (needsOwner) {
+    console.log('\n  FIRST-TIME SETUP: open the staff side and make the owner account with this code:');
+    console.log(`\n      SETUP CODE  ${config.setupCode}\n`);
+  }
   console.log('\n  Staff side: add #/staff to the address. Press Ctrl+C to stop.\n');
 });
 server.on('error', (e) => {

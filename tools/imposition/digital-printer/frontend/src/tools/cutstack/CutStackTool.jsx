@@ -18,7 +18,7 @@ import SheetCard from '../cards/SheetCard.jsx';
 import AdvancedPanel from '../cards/AdvancedPanel.jsx';
 import SheetPreview from '../cards/SheetPreview.jsx';
 import FinishedPreview from '../cards/FinishedPreview.jsx';
-import { useSafeZone } from '../cards/useSafeZone.js';
+import { useSafeZone, insideBorder } from '../cards/useSafeZone.js';
 import { previewBleedCanvases, printBleedArt } from '../cards/bleedArt.js';
 import NumberingCard from './NumberingCard.jsx';
 import BooksCard from './BooksCard.jsx';
@@ -86,11 +86,15 @@ export default function CutStackTool({
   const sideIndexes = mode === 'pages' ? [0] : geometry.pages.slice(0, 2).map((p) => p.index);
   const renders = useRenders(pdf, sideIndexes, 1000);
 
-  const args = { geometry, base: safeBase, overrides, customSheets, printer, numbering, mode };
-  const checkPlan = useMemo(() => planCutStack(args), [geometry, safeBase, overrides, customSheets, printer, numbering, mode]); // eslint-disable-line react-hooks/exhaustive-deps
+  // A white border only for "number my design": in page order every page keeps its own size.
+  const planBase = useMemo(() => (mode === 'pages' && safeBase.edge ? { ...safeBase, edge: null } : safeBase), [mode, safeBase]);
+  const args = { geometry, base: planBase, overrides, customSheets, printer, numbering, mode };
+  const checkPlan = useMemo(() => planCutStack(args), [geometry, planBase, overrides, customSheets, printer, numbering, mode]); // eslint-disable-line react-hooks/exhaustive-deps
   const safety = useSafeZone(pdf, checkPlan, renders);
   const inkTouches = !!safety && safety.some((s) => s && s.ink && s.ink.touches);
-  const plan = useMemo(() => planCutStack({ ...args, inkTouches }), [checkPlan, inkTouches]); // eslint-disable-line react-hooks/exhaustive-deps
+  const inkNear = !!safety && safety.some((s) => s && (s.text.length > 0 || s.regions.length > 0));
+  const plan = useMemo(() => planCutStack({ ...args, inkTouches, inkNear }), [checkPlan, inkTouches, inkNear]); // eslint-disable-line react-hooks/exhaustive-deps
+  const shownSafety = insideBorder(plan, safety);
   const bleedPreview = useMemo(() => previewBleedCanvases(plan, renders), [plan, renders]);
   const counts = useMemo(
     () => countsBySheet(plan, printer.sheets, customSheets, safeBase.orientation),
@@ -172,7 +176,7 @@ export default function CutStackTool({
   function update(patch) {
     setBase({ ...safeBase, ...patch });
     if ('size' in patch || 'fitMode' in patch) setView(mode === 'number' ? 'place' : 'sheet');
-    if ('sheet' in patch || 'orientation' in patch || 'marks' in patch || 'makeBleed' in patch) setView('sheet');
+    if ('sheet' in patch || 'orientation' in patch || 'marks' in patch || 'makeBleed' in patch || 'edge' in patch) setView('sheet');
   }
 
   function changeNumbering(patch) {
@@ -278,7 +282,7 @@ export default function CutStackTool({
             </div>
             <div className="summary-sub">
               {fmtSize(plan.out.w, plan.out.h)}
-              {settings.bleedUsed > 0 ? ` · ${fmtMm(settings.bleedUsed)} mm bleed` : ' · no bleed'}
+              {plan.border ? ` · ${fmtMm(plan.border.mm)} mm white border` : settings.bleedUsed > 0 ? ` · ${fmtMm(settings.bleedUsed)} mm bleed` : ' · no bleed'}
               {` · ${sheets} ${sheets === 1 ? 'sheet' : 'sheets'}`}
               {plan.parts > 1 ? ` × ${plan.parts} copies` : ''}
               {` · ${plan.pages} PDF ${plan.pages === 1 ? 'page' : 'pages'} · ${printer.name}`}
@@ -288,7 +292,7 @@ export default function CutStackTool({
           <Segmented options={views} value={activeView} onChange={setView} label="Preview" />
 
           {activeView === 'place' && <NumberPlacer plan={plan} render={renders[0]} onPositions={(positions) => changeNumbering({ positions })} />}
-          {activeView === 'finished' && <FinishedPreview plan={plan} renders={renders} copies={total} unit="pieces" safety={safety} />}
+          {activeView === 'finished' && <FinishedPreview plan={plan} renders={renders} copies={total} unit="pieces" safety={shownSafety} />}
           {activeView === 'sheet' && (
             <>
               {plan.twoSided && (
@@ -402,6 +406,7 @@ export default function CutStackTool({
               binding: plan.books ? 'pad' : null,
             }}
             defaultPaper={(plan.parts || 1) > 1 ? 'ncr' : 'bond80'}
+            proofPiece={mode === 'number' ? plan : null}
             outputs={[{ kind: 'imposed', label: 'print-ready PDF', build: buildOutput }]}
             initial={initial}
             disabled={!perSheet}

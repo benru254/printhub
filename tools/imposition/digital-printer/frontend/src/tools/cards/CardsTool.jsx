@@ -18,7 +18,7 @@ import SheetPreview from './SheetPreview.jsx';
 import FinishedPreview from './FinishedPreview.jsx';
 import BleedCard from './BleedCard.jsx';
 import ShapeCard from './ShapeCard.jsx';
-import { useSafeZone } from './useSafeZone.js';
+import { useSafeZone, insideBorder } from './useSafeZone.js';
 import { useContour } from './useContour.js';
 import { previewBleedCanvases, printBleedArt } from './bleedArt.js';
 
@@ -76,6 +76,7 @@ export default function CardsTool({
   );
   const safety = useSafeZone(pdf, checkPlan, renders);
   const inkTouches = !!safety && safety.some((s) => s && s.ink && s.ink.touches);
+  const inkNear = !!safety && safety.some((s) => s && (s.text.length > 0 || s.regions.length > 0));
 
   // Cut line around the design (shape "Follow design").
   const contour = useContour(pdf, checkPlan, {
@@ -86,9 +87,10 @@ export default function CardsTool({
 
   // 2) The real plan, which may make bleed when colour touches the edge.
   const plan = useMemo(
-    () => planCards({ geometry, base: safeBase, overrides, customSheets, printer, inkTouches, contour }),
-    [geometry, safeBase, overrides, customSheets, printer, inkTouches, contour]
+    () => planCards({ geometry, base: safeBase, overrides, customSheets, printer, inkTouches, inkNear, contour }),
+    [geometry, safeBase, overrides, customSheets, printer, inkTouches, inkNear, contour]
   );
+  const shownSafety = insideBorder(plan, safety);
   const bleedPreview = useMemo(() => previewBleedCanvases(plan, renders), [plan, renders]);
   const counts = useMemo(
     () => countsBySheet(plan, printer.sheets, customSheets, safeBase.orientation),
@@ -114,7 +116,7 @@ export default function CardsTool({
     setBase({ ...safeBase, ...patch });
     if ('size' in patch || 'fitMode' in patch || 'shape' in patch || 'radius' in patch || 'contourOffset' in patch || 'contourIgnoreWhite' in patch) setView('finished');
     if ('cutter' in patch) setView('sheet');
-    if ('sheet' in patch || 'orientation' in patch || 'marks' in patch || 'makeBleed' in patch) setView('sheet');
+    if ('sheet' in patch || 'orientation' in patch || 'marks' in patch || 'makeBleed' in patch || 'edge' in patch) setView('sheet');
   }
 
   function changeOverrides(next) {
@@ -196,7 +198,7 @@ export default function CardsTool({
             </div>
             <div className="summary-sub">
               {fmtSize(plan.out.w, plan.out.h)}
-              {settings.bleedUsed > 0 ? ` · ${fmtMm(settings.bleedUsed)} mm bleed` : ' · no bleed'}
+              {plan.border ? ` · ${fmtMm(plan.border.mm)} mm white border` : settings.bleedUsed > 0 ? ` · ${fmtMm(settings.bleedUsed)} mm bleed` : ' · no bleed'}
               {plan.resized ? ' · resized' : ''}
               {layout.rotated ? ' · turned to fit more' : ''}
               {` · ${printer.name}`}
@@ -206,7 +208,7 @@ export default function CardsTool({
           <Segmented options={VIEWS} value={view} onChange={setView} label="Preview" />
 
           {view === 'finished' ? (
-            <FinishedPreview plan={plan} renders={renders} copies={settings.copies} unit={product.unit} safety={safety} />
+            <FinishedPreview plan={plan} renders={renders} copies={settings.copies} unit={product.unit} safety={shownSafety} />
           ) : (
             <>
               {twoSided && !plan.workAndTurn && (
@@ -334,6 +336,7 @@ export default function CardsTool({
               cut: plan.shape.cutter === 'plotter' ? 'contour' : 'guillotine',
             }}
             defaultPaper="card300"
+            proofPiece={plan}
             outputs={[{ kind: 'imposed', label: 'print-ready PDF', build: buildOutput }]}
             initial={initial}
             disabled={!layout.count}

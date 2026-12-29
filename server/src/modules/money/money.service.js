@@ -10,6 +10,18 @@ export const PAYMENT_METHODS = ['cash', 'mpesa', 'bank', 'card', 'other'];
 export const toCents = (amount) => Math.round(Number(amount) * 100);
 export const fromCents = (cents) => Number(cents) / 100;
 
+// What is still due on every order, in cents. THE one rule for who owes what:
+//   due > 0  the customer owes the shop
+//   due < 0  the shop owes the customer (a cancelled order that was paid, or paid too much)
+// A cancelled order costs nothing. One order's credit never hides another order's debt.
+export const DUE_SQL = `
+  SELECT o.id AS order_id, o.customer_id,
+         CASE WHEN o.status = 'cancelled' THEN 0 ELSE coalesce(sum(l.amount_cents) FILTER (WHERE l.kind = 'charge'), 0) END
+           - coalesce(sum(CASE l.kind WHEN 'payment' THEN l.amount_cents WHEN 'refund' THEN -l.amount_cents ELSE 0 END), 0) AS due,
+         coalesce(sum(CASE l.kind WHEN 'payment' THEN l.amount_cents WHEN 'refund' THEN -l.amount_cents ELSE 0 END), 0) AS paid
+    FROM orders o LEFT JOIN order_ledger l ON l.order_id = o.id
+   GROUP BY o.id`;
+
 function cleanAmount(amount, what = 'The amount') {
   const n = Number(amount);
   if (!Number.isFinite(n) || n <= 0 || n > 1e9) throw badRequest(`${what} must be more than 0.`);
@@ -60,12 +72,23 @@ async function lockOrder(tx, orderId) {
   return o;
 }
 
+// The price the shop agreed on an order, when it differs from the price list, for "Order again":
+// { total, listTotal, from } or null. order needs: code, quote, keep_price.  total = its price now.
+export function agreedPrice(order, total) {
+  const q = order.quote;
+  const list = q ? q.listTotal || q.total : 0;
+  if (!q || order.keep_price === false || !(list > 0) || !(total > 0) || Math.abs(total - list) < 0.01) return null;
+  return { total, listTotal: list, from: order.code };
+}
+
 // Staff: set the final price. The ledger gets a charge for the difference (it can be negative).
-export async function setPrice(staffId, orderId, { amount, note = '' }) {
+// keep: use this price again when the customer repeats the order.
+export async function setPrice(staffId, orderId, { amount, note = '', keep = true }) {
   const target = Number(amount) === 0 ? 0 : cleanAmount(amount, 'The price');
   return transaction(async (tx) => {
     await lockOrder(tx, orderId);
     const now = await moneyFor(orderId, tx, { withEntries: false });
+    await tx.run('UPDATE orders SET keep_price = $1 WHERE id = $2', [keep !== false, orderId]);
     const delta = target - toCents(now.total);
     if (delta === 0) return;
     const text = String(note || '').trim().slice(0, 300);
@@ -193,8 +216,7 @@ export async function daySummary({ from, to } = {}) {
     [start, end]
   );
   const owed = await get(
-    `SELECT coalesce(sum(CASE kind WHEN 'charge' THEN amount_cents WHEN 'payment' THEN -amount_cents ELSE amount_cents END), 0)::bigint AS cents
-       FROM order_ledger l JOIN orders o ON o.id = l.order_id WHERE o.status <> 'cancelled'`
+    `SELECT coalesce(sum(greatest(d.due, 0)), 0)::bigint AS cents, coalesce(sum(greatest(-d.due, 0)), 0)::bigint AS back FROM (${DUE_SQL}) d`
   );
   const received = rows.filter((r) => r.kind === 'payment').reduce((a, r) => a + Number(r.cents), 0);
   const refunded = rows.filter((r) => r.kind === 'refund').reduce((a, r) => a + Number(r.cents), 0);
@@ -203,5 +225,6 @@ export async function daySummary({ from, to } = {}) {
     received: fromCents(received), refunded: fromCents(refunded), net: fromCents(received - refunded),
     byMethod: rows.map((r) => ({ kind: r.kind, method: r.method, amount: fromCents(r.cents), count: r.n })),
     owedByCustomers: fromCents(owed.cents),
+    toGiveBack: fromCents(owed.back),
   };
 }

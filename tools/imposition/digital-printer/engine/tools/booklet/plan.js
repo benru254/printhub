@@ -25,7 +25,40 @@ export const BOOKLET_DEFAULTS = {
   paper: 80, // gsm, for creep
   creep: 'auto', // 'auto' | 'off' | number (mm for the innermost sheet)
   shrink: 'auto', // 'auto' = shrink only when the spread doesn't fit | 'off'
+  ups: 'auto', // 'auto' = as many as fit at full size | 'max' = as many as the bare sheet holds, made a little smaller
 };
+
+export const MIN_UPS_SCALE = 0.9; // never make a booklet more than 10% smaller just to fit more
+
+/**
+ * How big a spread can be on this sheet. Returns { scale, layout }.
+ * layoutAt(scale, marks) -> step and repeat layout.  bare = how many fit when margins are ignored.
+ * ups 'max': 2 A5 booklets on an A3 need them about 3% smaller, because the printer can't
+ * reach the edge. That saves half the paper, so the shop quotes it that way.
+ */
+export function fitSpread({ layoutAt, marks, bare, ups, shrink }) {
+  const largest = (target, withMarks, from) => {
+    const ok = (s) => layoutAt(s, withMarks).count >= target;
+    if (!ok(from)) return null;
+    let lo = from;
+    let hi = 1;
+    for (let k = 0; k < 20; k++) {
+      const mid = (lo + hi) / 2;
+      if (ok(mid)) lo = mid;
+      else hi = mid;
+    }
+    const scale = Math.floor(lo * 1000) / 1000;
+    return { scale, layout: layoutAt(scale, withMarks) };
+  };
+  const full = { scale: 1, layout: layoutAt(1, marks) };
+  if (shrink === 'off') return full;
+  if (ups === 'max' && bare > full.layout.count) {
+    const more = largest(bare, false, MIN_UPS_SCALE);
+    if (more) return more;
+  }
+  if (!full.layout.count) return largest(1, marks, 0.5) || full;
+  return full;
+}
 
 export const MAX_STAPLED_PAGES = 64;
 
@@ -71,26 +104,13 @@ export function planBooklet({ geometry, base, overrides = {}, customSheets = [],
   };
 
   const sheet = orientSheet(getSheet(base.sheet, customSheets), base.orientation);
-  const layoutAt = (sh, scale) =>
-    computeStepRepeat({ sheetW: sh.w, sheetH: sh.h, itemW: 2 * W * scale, itemH: H * scale, ...settingsFor });
-  const layoutFor = (sh) => layoutAt(sh, 1);
+  const layoutAt = (sh, scale, marks = settings.marks) =>
+    computeStepRepeat({ sheetW: sh.w, sheetH: sh.h, itemW: 2 * W * scale, itemH: H * scale, ...settingsFor, marks });
+  const bareCount = (sh) => computeStepRepeat({ sheetW: sh.w, sheetH: sh.h, itemW: 2 * W, itemH: H, margins: 0, gap: 0, bleed: 0, marks: false, allowRotate: settings.allowRotate }).count;
+  const layoutFor = (sh) => fitSpread({ layoutAt: (s, marks) => layoutAt(sh, s, marks), marks: settings.marks, bare: bareCount(sh), ups: b.ups, shrink: b.ups === 'max' ? b.shrink : 'off' }).layout;
 
   // Shrink to fit (e.g. an A5 booklet on A4: most printers can't print to the edge).
-  let scale = 1;
-  let layout = layoutAt(sheet, 1);
-  if (!layout.count && b.shrink !== 'off') {
-    let lo = 0.5;
-    let hi = 1;
-    if (layoutAt(sheet, lo).count) {
-      for (let k = 0; k < 20; k++) {
-        const mid = (lo + hi) / 2;
-        if (layoutAt(sheet, mid).count) lo = mid;
-        else hi = mid;
-      }
-      scale = Math.floor(lo * 1000) / 1000;
-      layout = layoutAt(sheet, scale);
-    }
-  }
+  const { scale, layout } = fitSpread({ layoutAt: (s, marks) => layoutAt(sheet, s, marks), marks: settings.marks, bare: bareCount(sheet), ups: b.ups, shrink: b.shrink });
 
   // Creep: inner sheets stick out at the edge after folding. Their pages move toward the fold.
   const paper = PAPERS.find((p) => p.gsm === Number(b.paper)) || PAPERS[0];

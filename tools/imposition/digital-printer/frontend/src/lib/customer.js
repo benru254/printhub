@@ -1,5 +1,5 @@
 // What this phone remembers about its customer: name and phone (to fill in forms),
-// a token for "my orders", and the orders sent from here with the key of their tracking link.
+// a token for this phone's own account ("my orders"), and the orders sent from here with the key of their tracking link.
 // No password anywhere.
 import { store } from './storage.js';
 
@@ -18,6 +18,7 @@ export const knownOrders = () => store.get('myOrders', []);
 export const keyFor = (code) => (knownOrders().find((o) => o.code === code) || {}).key || '';
 
 // sent = what the server answered to a new order: { code, key, customerToken? }
+// (no token after repeating an order from a shared link: the key alone opens that order)
 export function rememberOrder(sent, title) {
   if (sent.customerToken) store.set('customerToken', sent.customerToken);
   const list = knownOrders().filter((o) => o.code !== sent.code);

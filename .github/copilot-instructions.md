@@ -52,8 +52,17 @@ and pushes them on branches. Copilot does the file and terminal work on Reuben's
 - To run everything: `start-printhub.bat` in the repository root (installs, builds, starts). With no `server/.env` the server uses its built-in database (PGlite) in `server/data`. Do not install PostgreSQL unless Reuben asks. See `LOCAL-TEST.md`.
 - Products: the catalogue is ONE module, `engine/core/catalogue.js`, and product prices are ONE module, `engine/core/productPrice.js`. The phone only sends WHICH product and WHAT was chosen; the server works out price, tool, settings and ready date (`server/src/modules/orders/orders.service.js`, `fromProduct`). Never trust a price, title or quantity sent with a product order.
 - A choice always goes through `cleanChoice(product, raw)` before it is priced or saved.
-- Customers have no password. `track_key` (in the tracking link) or phone number opens one order; the customer token opens "my orders". `requireStaff` must keep refusing customer tokens.
+- Customers have no password. `track_key` (in the tracking link) or phone number opens one order; the account token opens "my orders" (see Part 11). `requireStaff` must keep refusing customer tokens.
 - A proof sets `orders.proof_state`. Printing while it is `sent`, and handing over an unpaid order, are refused with 409 `{ needs }` until staff confirm on purpose (`useOrderMove.jsx`). Do not remove these checks.
 - "I have paid" is a row in `payment_claims`, NOT money. Only confirming it adds a ledger payment (through `addMoney`, so a code is never used twice).
 - Papers for printing (job ticket, receipt) are drawn into `#print-root` with `<PrintSheet>` (`frontend/src/lib/print.jsx`).
 - Every SQL statement must work on PostgreSQL AND the built-in database: `npm test` in `server/` runs on the built-in one; CI also runs it on PostgreSQL.
+
+## Added in Part 11 (keep these rules)
+- Accounts: a customer token holds `orders.account` (a random id per phone), NEVER a customer id or phone number. Do not show orders "with the same phone number" to a customer.
+- First-time setup needs the setup code from the server window. Do not remove the check, and do not print the code anywhere customers can see.
+- Sheets that are priced = sheets that are printed: `productPrice.js` asks the same planners as the tools (`planCards`, `planBooklet`). Never write a second "how many fit" sum.
+- A product choice goes through `settleChoice(product, choice, ctx)` (it calls `cleanChoice`); `quote.choice` is the one to save.
+- `base.edge`: `null` = automatic, `'full'` = colour to the edge (always bleed), `'border'` = white border (pieces share cut lines, design made smaller only when it needs to be).
+- Who owes what: only through `DUE_SQL`. Agreed prices: only through `agreedPrice` + `applyAgreed`.
+- `npm run reset-password` (in `server/`) is for a forgotten staff password. With the built-in database PrintHub must be stopped first.

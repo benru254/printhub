@@ -1,8 +1,9 @@
-// Customers have no password: they are known by phone number and name.
-// The same phone always means the same customer; the latest name they typed is kept.
+// The shop knows customers by phone number: the same number is the same customer.
+// (What a customer's own phone may see is decided by the account of the order, not by the number.)
 import { all, get } from '../../db.js';
 import { badRequest, notFound } from '../../lib/errors.js';
 import { normalizePhone } from '../../lib/phone.js';
+import { DUE_SQL } from '../money/money.service.js';
 
 export function cleanCustomerInput({ name, phone }) {
   const n = String(name || '').trim().replace(/\s+/g, ' ').slice(0, 80);
@@ -13,48 +14,47 @@ export function cleanCustomerInput({ name, phone }) {
 }
 
 // db = the transaction helper (or the plain db helpers).
-export async function findOrCreateCustomer(db, { name, phone }) {
+// rename: only when we know it is them (staff typed it, or a phone that ordered for this number before).
+export async function findOrCreateCustomer(db, { name, phone }, { rename = false } = {}) {
   return db.get(
     `INSERT INTO customers (name, phone) VALUES ($1, $2)
-     ON CONFLICT (phone) DO UPDATE SET name = EXCLUDED.name, updated_at = now()
+     ON CONFLICT (phone) DO UPDATE SET name = CASE WHEN $3 THEN EXCLUDED.name ELSE customers.name END, updated_at = now()
      RETURNING *`,
-    [name, phone]
+    [name, phone, rename]
   );
 }
 
+// Every figure comes from the same per-order sum (DUE_SQL), so this list, the customer's page
+// and the till always agree.
 const MONEY_SQL = `
-  coalesce((SELECT sum(l.amount_cents) FROM order_ledger l JOIN orders o2 ON o2.id = l.order_id
-             WHERE o2.customer_id = c.id AND o2.status <> 'cancelled' AND l.kind = 'charge'), 0)::float8 / 100 AS "billed",
-  coalesce((SELECT sum(CASE l.kind WHEN 'payment' THEN l.amount_cents WHEN 'refund' THEN -l.amount_cents ELSE 0 END)
-              FROM order_ledger l JOIN orders o2 ON o2.id = l.order_id WHERE o2.customer_id = c.id), 0)::float8 / 100 AS "paid"`;
+  SELECT customer_id, sum(greatest(due, 0))::float8 / 100 AS owes, sum(greatest(-due, 0))::float8 / 100 AS give_back, sum(paid)::float8 / 100 AS paid
+    FROM (${DUE_SQL}) d GROUP BY customer_id`;
+const MONEY_COLUMNS = `coalesce(m.owes, 0) AS "owes", coalesce(m.give_back, 0) AS "giveBack", coalesce(m.paid, 0) AS "paid"`;
 
-// filter: 'all' | 'owing' (still to pay) | 'quiet' (2 or more orders, none in the last 45 days:
-// the customers worth a "time to restock?" message).
+// "Quiet" = 2 or more orders, none in the last 45 days: worth a "time to restock?" message.
+const QUIET_SQL = `(coalesce(h.orders, 0) >= 2 AND h.last_at < now() - interval '45 days')`;
+
+// filter: 'all' | 'owing' (money still to pay or to give back) | 'quiet'.
+// The filter runs in the database, before the limit, so nobody is missed.
 export async function listCustomers({ q = '', limit = 100, filter = 'all' } = {}) {
   const like = `%${String(q).trim()}%`;
-  const rows = await all(
+  const only = { owing: 'AND (m.owes > 0 OR m.give_back > 0)', quiet: `AND ${QUIET_SQL}` }[filter] || '';
+  return all(
     `SELECT c.id, c.name, c.phone, c.created_at AS "createdAt",
-            count(o.id)::int AS orders, max(o.created_at) AS "lastOrderAt", ${MONEY_SQL}
-       FROM customers c LEFT JOIN orders o ON o.customer_id = c.id AND o.status <> 'cancelled'
-      WHERE $1 = '%%' OR c.name ILIKE $1 OR c.phone ILIKE $1
-      GROUP BY c.id
-      ORDER BY max(o.created_at) DESC NULLS LAST
+            coalesce(h.orders, 0) AS orders, h.last_at AS "lastOrderAt", ${MONEY_COLUMNS}, coalesce(${QUIET_SQL}, FALSE) AS quiet
+       FROM customers c
+       LEFT JOIN (SELECT customer_id, count(*)::int AS orders, max(created_at) AS last_at
+                    FROM orders WHERE status <> 'cancelled' GROUP BY customer_id) h ON h.customer_id = c.id
+       LEFT JOIN (${MONEY_SQL}) m ON m.customer_id = c.id
+      WHERE ($1 = '%%' OR c.name ILIKE $1 OR c.phone ILIKE $1) ${only}
+      ORDER BY h.last_at DESC NULLS LAST, c.id DESC
       LIMIT $2`,
-    [like, Math.min(500, Number(limit) || 100)]
+    [like, Math.min(500, Number(limit) || (filter === 'all' ? 100 : 500))]
   );
-  const quietBefore = Date.now() - 45 * 86400000;
-  const list = rows.map((r) => ({
-    ...r,
-    owes: Math.max(0, Math.round((r.billed - r.paid) * 100) / 100),
-    quiet: r.orders >= 2 && !!r.lastOrderAt && new Date(r.lastOrderAt).getTime() < quietBefore,
-  }));
-  if (filter === 'owing') return list.filter((c) => c.owes > 0);
-  if (filter === 'quiet') return list.filter((c) => c.quiet);
-  return list;
 }
 
 export async function getCustomer(id) {
-  const c = await get(`SELECT c.id, c.name, c.phone, c.created_at AS "createdAt", ${MONEY_SQL} FROM customers c WHERE c.id = $1`, [id]);
+  const c = await get(`SELECT c.id, c.name, c.phone, c.created_at AS "createdAt", ${MONEY_COLUMNS} FROM customers c LEFT JOIN (${MONEY_SQL}) m ON m.customer_id = c.id WHERE c.id = $1`, [id]);
   if (!c) throw notFound('Customer not found.');
   const orders = await all(
     `SELECT o.id, o.code, o.tool, o.title, o.status, o.quantity, o.created_at AS "createdAt", o.summary->>'detail' AS detail,
@@ -64,5 +64,5 @@ export async function getCustomer(id) {
        FROM orders o WHERE o.customer_id = $1 ORDER BY o.created_at DESC`,
     [id]
   );
-  return { ...c, owes: Math.max(0, Math.round((c.billed - c.paid) * 100) / 100), orders };
+  return { ...c, orders };
 }

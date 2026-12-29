@@ -48,7 +48,7 @@ Losing these folders loses every order, payment and customer file.
 | anyone | `GET /api/health` | server is up |
 | customer | `POST /api/orders` (multipart: name, phone, tool, title, quantity, notes, recipe, summary, file) | send an order → `{ code }` |
 | customer | `GET /api/orders/track/:code?phone=` | order status and messages |
-| anyone | `GET /api/setup` / `POST /api/setup` | create the first admin (only while there is no staff) |
+| anyone | `GET /api/setup` / `POST /api/setup` | create the first admin: only while there is no staff, and only with the setup code shown in the server window (or `SETUP_CODE`) |
 | staff | `POST /api/auth/login`, `GET /api/auth/me`, `POST /api/auth/password` | log in (token lasts 12 h) |
 | staff | `GET /api/orders?status=open&q=` | list (status: open, all or one status) |
 | staff | `GET /api/orders/:id`, `PATCH /api/orders/:id` | detail; change status / message / assignment / quantity |
@@ -58,7 +58,7 @@ Losing these folders loses every order, payment and customer file.
 | admin | `GET/POST /api/staff`, `PATCH /api/staff/:id` | add staff, switch off, reset password, role |
 | anyone | `GET /api/shop` | shop name, WhatsApp, price list, published printers |
 | admin | `PUT /api/shop` (`shop`, `priceList`, `printers`) | change them (written to `staff_events`) |
-| staff | `PUT /api/orders/:id/price` (`amount`, `note`) | set the final price (adds a ledger line for the difference) |
+| staff | `PUT /api/orders/:id/price` (`amount`, `note`, `keep`) | set the final price (adds a ledger line for the difference) |
 | staff | `POST /api/orders/:id/payments` (`kind` payment/refund, `amount`, `method`, `reference`) | record money in or out |
 | staff | `GET /api/money/summary?from=&to=` | money received (by method) and what customers still owe |
 
@@ -73,7 +73,7 @@ Losing these folders loses every order, payment and customer file.
 | `POST /api/orders/track/:code/paid` `{ text }` | customer | "I have paid": M-Pesa code or the whole message |
 | `POST /api/orders/track/:code/files` | customer | Send the design later, or one more file |
 | `POST /api/orders/track/:code/reorder` `{ quantity }` | customer | Order again |
-| `GET /api/me/orders`, `POST /api/me/login` `{ phone, code }` | customer | All their orders (customer token) |
+| `POST /api/me/orders` `{ keys: [{ code, key }] }`, `POST /api/me/login` `{ phone, code }` | customer | The orders of this phone's account, plus orders whose tracking key it knows |
 | `POST /api/orders/:id/files` with `kind` = `proof` | staff | Send a proof: the order waits for the customer |
 | `POST /api/orders/:id/claims/:claimId` `{ action: confirm or reject }` | staff | Confirm a customer's payment message |
 | `POST /api/orders/:id/reorder` | staff | Order again for a customer |
@@ -81,7 +81,17 @@ Losing these folders loses every order, payment and customer file.
 | `PUT /api/shop` `{ catalogue }` | admin | Change the products |
 | `GET /api/local` | staff | The addresses to open PrintHub from a phone |
 
+## Who can see which orders
+- An order belongs to an **account** (`orders.account`): a random id for the phone that sent it. The customer token holds that id, never the customer number: anyone can type someone else's phone number.
+- A tracking key opens ONE order. Phone number + order code opens the account of that order.
+- A new order with a known phone number but another name does not rename the customer. The typed name is on the order (`contact_name`); staff see both.
+
+## Forgot a password
+Admins give staff a new password under Staff. For the owner: in this folder run `npm run reset-password` (lists usernames), then `npm run reset-password -- USERNAME`. Stop PrintHub first when it uses the built-in database.
+
 ## Money rules
+- Who owes what is ONE rule, `DUE_SQL` in `modules/money/money.service.js`: per order, a cancelled order costs nothing, and money paid on it must be given back.
+- A price the staff changed is an **agreed price**: "Order again" uses it (`agreedPrice`, `applyAgreed`) while `orders.keep_price` is true.
 - `order_ledger` is the only place money lives. Rows are **added, never edited or deleted**. A mistake is fixed with a new row.
 - An order's price, paid amount and balance are always worked out from those rows (`modules/money/money.service.js`).
 - The price of a new order is worked out **on the server** from the shop's price list, with the same code the app uses to show the price (`tools/imposition/digital-printer/engine/core/pricing.js`). Never trust a price sent by a phone.

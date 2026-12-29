@@ -74,3 +74,10 @@ export function useSafeZone(pdf, plan, renders) {
 
   return result;
 }
+
+// What to mark in the preview. The check looks at the design at its full size; once it is made
+// smaller inside a white border, nothing is near the cut any more.
+export function insideBorder(plan, safety) {
+  if (!safety || !plan.border || !plan.border.shrunk) return safety;
+  return safety.map((s) => s && { ...s, text: [], regions: [], busy: false });
+}

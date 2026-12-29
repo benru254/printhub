@@ -4,7 +4,7 @@ import { api, staffToken } from '../lib/api.js';
 // Staff login. On a brand-new server (no staff yet) it creates the first admin instead.
 export default function StaffLogin({ onLoggedIn }) {
   const [setup, setSetup] = useState(null); // null = checking
-  const [form, setForm] = useState({ name: '', username: '', password: '' });
+  const [form, setForm] = useState({ name: '', username: '', password: '', setupCode: '' });
   const [error, setError] = useState('');
   const [busy, setBusy] = useState(false);
   const set = (patch) => setForm((f) => ({ ...f, ...patch }));
@@ -43,7 +43,10 @@ export default function StaffLogin({ onLoggedIn }) {
       <form className="card" onSubmit={submit}>
         {setup && (
           <>
-            <label className="field-label" htmlFor="st-name">Your name</label>
+            <label className="field-label" htmlFor="st-code">Setup code</label>
+            <input id="st-code" className="num wide-select" inputMode="numeric" autoComplete="off" required value={form.setupCode} onChange={(e) => set({ setupCode: e.target.value })} />
+            <p className="hint">8 numbers, shown in the window where PrintHub is running. It proves this shop is yours.</p>
+            <label className="field-label spaced" htmlFor="st-name">Your name</label>
             <input id="st-name" className="num wide-select" required value={form.name} onChange={(e) => set({ name: e.target.value })} />
           </>
         )}
@@ -55,6 +58,7 @@ export default function StaffLogin({ onLoggedIn }) {
           {busy ? 'Please wait…' : setup ? 'Create admin and log in' : 'Log in'}
         </button>
         {error && <p className="error">{error}</p>}
+        {!setup && <p className="hint">Forgot your password? The admin can give you a new one under Staff. Admin: on the shop computer run “npm run reset-password” in the server folder.</p>}
       </form>
     </main>
   );

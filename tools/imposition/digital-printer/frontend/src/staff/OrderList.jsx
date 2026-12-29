@@ -79,8 +79,8 @@ export default function OrderList({ onOpen }) {
               )}
               <span className="order-row-sub order-row-money">
                 {o.total > 0 && (
-                  <span className={o.total - o.paid > 0 ? 'money-owed' : 'money-clear'}>
-                    {formatMoney(o.total)} · {o.total - o.paid <= 0 ? 'paid' : o.paid > 0 ? `${formatMoney(o.total - o.paid)} to pay` : 'not paid'}
+                  <span className={o.total - o.paid > 0 && o.status !== 'cancelled' ? 'money-owed' : 'money-clear'}>
+                    {formatMoney(o.total)} · {o.status === 'cancelled' ? 'cancelled' : o.total - o.paid <= 0 ? 'paid' : o.paid > 0 ? `${formatMoney(o.total - o.paid)} to pay` : 'not paid'}
                   </span>
                 )}
                 {dueText(o.dueAt) && !['ready', 'collected', 'cancelled'].includes(o.status) && (

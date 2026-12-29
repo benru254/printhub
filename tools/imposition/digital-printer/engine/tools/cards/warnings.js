@@ -44,7 +44,8 @@ export function getCardWarnings({ plan, geometry, imageInfo, safety }) {
   }
 
   // ----- Safe zone -----
-  if (safety) {
+  // With a white border the design was already moved away from the cut.
+  if (safety && !(plan.border && plan.border.shrunk)) {
     safety.forEach((s, i) => {
       if (!s) return;
       const where = twoSided ? ` on the ${i === 0 ? 'front' : 'back'}` : '';
@@ -94,7 +95,13 @@ export function getCardWarnings({ plan, geometry, imageInfo, safety }) {
       `We assume ${printer.name} can't print the outer ${fmtMm(printerMin)} mm of the paper. Print the margin test sheet (Printers → Edit) and enter the real numbers for exact layouts.`, true);
   }
 
-  if (!settings.marks && !(plan.shape && plan.shape.cutter === 'plotter')) {
+  if (plan.border) {
+    const b = plan.border;
+    add('white-border', 'info', b.shrunk ? `White border, design at ${Math.round(b.scale * 100)}%` : 'White border',
+      `${b.shrunk ? `The design is made a little smaller so every piece has at least ${fmtMm(b.mm)} mm of white around it and nothing is cut off.` : `The design is already white near its edges, so it is printed at its real size.`} ${layout.count === 1 && b.wholeSheet ? 'The piece is as big as the sheet, so there is nothing to cut.' : `${b.wholeSheet ? 'The pieces use the whole sheet: cut exactly between them. There is no room for cut marks.' : 'Pieces share cut lines.'} Choose "Colour to the edge" for a full-colour design (fewer fit).`}`);
+  }
+
+  if (!settings.marks && !plan.border && !(plan.shape && plan.shape.cutter === 'plotter')) {
     add('marks-off', 'caution', 'Cut marks are off',
       'Cut marks show the person cutting exactly where each piece ends. Without them they have to guess, and pieces can come out uneven. Turn them off only if your printer or cutter adds its own.');
   }
@@ -105,7 +112,7 @@ export function getCardWarnings({ plan, geometry, imageInfo, safety }) {
     add('stretched', 'caution', `Design is stretched ${Math.round(f.distortion * 100)}%`,
       'The design fills the new size exactly, but its shape changes. Logos, circles and faces will look squashed. Use Fill or Fit to keep the shape.');
   }
-  if (resized && f.mode === 'fit' && (f.padW > 0.5 || f.padH > 0.5)) {
+  if (resized && !plan.border && f.mode === 'fit' && (f.padW > 0.5 || f.padH > 0.5)) {
     const where = f.padW > 0.5 ? 'left and right' : 'top and bottom';
     const each = fmtMm((f.padW > 0.5 ? f.padW : f.padH) / 2);
     add('fit-white', 'caution', 'White strips added',
@@ -139,7 +146,9 @@ export function getCardWarnings({ plan, geometry, imageInfo, safety }) {
     }
   }
 
-  if (plan.madeBleed && settings.bleedUsed > 0) {
+  if (plan.border) {
+    // no bleed is needed, and shared cut lines are meant
+  } else if (plan.madeBleed && settings.bleedUsed > 0) {
     add('bleed-made', 'info', `We made ${fmtMm(settings.bleedUsed)} mm bleed`,
       `Your file had no bleed, so we extended the design past the cut line ${plan.madeBleed === 'mirror' ? 'by mirroring its edges' : 'by stretching its edge colours'}. That extra part is cut off. Text and shapes inside the cut stay sharp. Check the Print sheet view, and change it in the Bleed box if needed.`);
   } else if (settings.bleedUsed === 0 && plan.inkTouches) {
@@ -149,7 +158,7 @@ export function getCardWarnings({ plan, geometry, imageInfo, safety }) {
     add('no-bleed', 'info', 'No bleed',
       'Bleed is extra colour past the cut line. Without it, designs with colour touching the edge can show a thin white line after cutting. Designs with white edges are fine.', true);
   }
-  if (settings.bleedUsed === 0) {
+  if (settings.bleedUsed === 0 && !plan.border) {
     if (settings.gap === 0) {
       if (layout.sharedToFit) {
         add('shared-to-fit', 'info', 'Pieces share cut lines to fit more',

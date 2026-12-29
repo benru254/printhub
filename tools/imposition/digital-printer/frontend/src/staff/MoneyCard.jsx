@@ -16,6 +16,11 @@ const ENTRY = { charge: 'Price', payment: 'Paid', refund: 'Refund' };
 export default function MoneyCard({ order, onChange }) {
   const m = order.money;
   const cur = (order.quote && order.quote.currency) || 'KES';
+  // A cancelled order costs nothing: what was paid goes back to the customer.
+  const cancelled = order.status === 'cancelled';
+  const due = cancelled ? -m.paid : m.balance;
+  const listPrice = order.quote ? order.quote.listTotal || order.quote.total : 0;
+  const agreed = listPrice > 0 && m.total > 0 && Math.abs(m.total - listPrice) >= 0.01;
   const [price, setPrice] = useState('');
   const [reason, setReason] = useState('');
   const [pay, setPay] = useState({ amount: '', method: 'mpesa', reference: '' });
@@ -72,13 +77,14 @@ export default function MoneyCard({ order, onChange }) {
       <div className="money-row">
         <div><span className="hint">Price</span><strong>{formatMoney(m.total, cur)}</strong></div>
         <div><span className="hint">Paid</span><strong>{formatMoney(m.paid, cur)}</strong></div>
-        <div className={m.balance > 0 ? 'money-owed' : 'money-clear'}>
-          <span className="hint">{m.balance < 0 ? 'Overpaid' : 'Balance'}</span>
-          <strong>{formatMoney(Math.abs(m.balance), cur)}</strong>
+        <div className={due !== 0 ? 'money-owed' : 'money-clear'}>
+          <span className="hint">{due < 0 ? 'Give back' : 'Balance'}</span>
+          <strong>{formatMoney(Math.abs(due), cur)}</strong>
         </div>
       </div>
 
-      {m.depositDue > 0 && <p className="hint">Deposit before printing: {formatMoney(m.depositDue, cur)} still to come.</p>}
+      {due < 0 && <p className="note-warn">{cancelled ? 'This order was cancelled after it was paid.' : 'The customer paid more than the price.'} Give back {formatMoney(-due, cur)}, then record it below as a refund.</p>}
+      {!cancelled && m.depositDue > 0 && <p className="hint">Deposit before printing: {formatMoney(m.depositDue, cur)} still to come.</p>}
 
       {lines.length > 0 && (
         <>
@@ -99,7 +105,7 @@ export default function MoneyCard({ order, onChange }) {
       <form className="money-form" onSubmit={(e) => { e.preventDefault(); sendPay('payment'); }}>
         <div className="field-label spaced">Record a payment</div>
         <div className="money-inputs">
-          <input className="num" type="number" inputMode="decimal" min="1" step="any" placeholder={m.balance > 0 ? String(m.balance) : 'Amount'} aria-label="Amount" value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} />
+          <input className="num" type="number" inputMode="decimal" min="1" step="any" placeholder={due !== 0 ? String(Math.abs(due)) : 'Amount'} aria-label="Amount" value={pay.amount} onChange={(e) => setPay({ ...pay, amount: e.target.value })} />
           <select className="select" aria-label="How it was paid" value={pay.method} onChange={(e) => setPay({ ...pay, method: e.target.value })}>
             {METHODS.map((x) => <option key={x.value} value={x.value}>{x.label}</option>)}
           </select>
@@ -120,6 +126,15 @@ export default function MoneyCard({ order, onChange }) {
           <input className="num" placeholder="Why? (customer sees this)" aria-label="Reason" maxLength={300} value={reason} onChange={(e) => setReason(e.target.value)} />
         </div>
         <button type="submit" className="ghost-btn spaced-top" disabled={price === '' || !!busy}>{busy === 'price' ? 'Saving…' : 'Set final price'}</button>
+        {agreed && (
+          <label className="switch-row">
+            <span className="adv-label">
+              <span>Use this price again when they reorder</span>
+              <span className="hint">Price list: {formatMoney(listPrice, cur)} · agreed: {formatMoney(m.total, cur)}</span>
+            </span>
+            <input type="checkbox" className="switch" checked={order.keepPrice !== false} disabled={!!busy} onChange={(e) => act('keep', () => api(`/orders/${order.id}/price`, { method: 'PUT', auth: true, json: { amount: m.total, keep: e.target.checked } }))} />
+          </label>
+        )}
       </form>
 
       {error && <p className="error">{error}</p>}

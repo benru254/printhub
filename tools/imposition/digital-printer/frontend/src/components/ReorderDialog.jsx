@@ -1,13 +1,14 @@
 import { useMemo, useRef, useState } from 'react';
-import { findProduct, priceLadder, priceProduct, pricingContext, formatMoney, cleanChoice } from '@engine';
+import { findProduct, priceLadder, priceProduct, pricingContext, formatMoney, cleanChoice, applyAgreed } from '@engine';
 import { api, staffToken } from '../lib/api.js';
 import { accessBody, rememberOrder, trackHref } from '../lib/customer.js';
-import QuantityPicker from '../products/QuantityPicker.jsx';
+import QuantityPicker, { SamePriceHint } from '../products/QuantityPicker.jsx';
 
 const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`);
 
-// "Order again": the same job with the same design, at today's price. Two taps.
-//   order = { code, title, quantity, productId, choice, detail }   access = { key } or { phone }
+// "Order again": the same job with the same design, at today's price, or at the price the shop
+// agreed last time. Two taps.
+//   order = { code, title, quantity, productId, choice, detail, agreed }   access = { key } or { phone }
 //   staffOrderId = set when the shop repeats it for the customer
 export default function ReorderDialog({ order, access, shop, staffOrderId, onClose }) {
   const product = order.productId ? findProduct(shop.catalogue, order.productId) : null;
@@ -19,7 +20,8 @@ export default function ReorderDialog({ order, access, shop, staffOrderId, onClo
   const [sent, setSent] = useState(null);
   const key = useRef(newKey());
   const choice = usable ? cleanChoice(product, { ...order.choice, quantity }) : null;
-  const quote = usable ? priceProduct(product, choice, ctx, { artwork: 'upload' }) : null;
+  const agreed = order.agreed || null;
+  const quote = usable ? applyAgreed(priceProduct(product, choice, ctx, { artwork: 'upload' }), agreed, ctx.priceList) : null;
   const currency = ctx.priceList.currency || 'KES';
 
   async function go() {
@@ -29,7 +31,7 @@ export default function ReorderDialog({ order, access, shop, staffOrderId, onClo
       const body = { quantity, clientKey: key.current };
       const r = staffOrderId
         ? await api(`/orders/${staffOrderId}/reorder`, { method: 'POST', auth: true, json: body })
-        : await api(`/orders/track/${encodeURIComponent(order.code)}/reorder`, { method: 'POST', json: { ...accessBody(access), ...body } });
+        : await api(`/orders/track/${encodeURIComponent(order.code)}/reorder`, { method: 'POST', json: { ...accessBody(access), ...body }, customer: true });
       if (!staffToken.get()) rememberOrder(r, order.title);
       setSent(r);
     } catch (e) {
@@ -59,10 +61,12 @@ export default function ReorderDialog({ order, access, shop, staffOrderId, onClo
             {usable ? (
               <>
                 <div className="field-label spaced">How many {product.unit}?</div>
-                <QuantityPicker product={product} ladder={priceLadder(product, choice, ctx)} value={quantity} onChange={setQuantity} currency={currency} />
+                <QuantityPicker product={product} ladder={priceLadder(product, choice, ctx, {}, agreed)} value={quantity} onChange={setQuantity} currency={currency} />
+                <SamePriceHint quote={quote} onTake={setQuantity} />
+                {agreed && <p className="ok-text">Your agreed price, as on order {agreed.from}.</p>}
               </>
             ) : (
-              <p className="hint">Same quantity as before: {order.quantity}. The shop confirms today’s price.</p>
+              <p className="hint">Same quantity as before: {order.quantity}. {agreed ? `Your agreed price: ${formatMoney(agreed.total, currency)}, if the price list has not changed.` : 'The shop confirms today’s price.'}</p>
             )}
             {error && <p className="error">{error}</p>}
             <div className="dialog-actions">

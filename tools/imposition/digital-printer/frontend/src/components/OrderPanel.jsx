@@ -13,8 +13,9 @@ const LAMINATE = [
 // When the job was opened from an order (ctx.order), the operator instead gets
 // "Save print-ready PDF to the order" and "Send a proof" (see OrderOutputs.jsx).
 //   spec    = what the job needs (see engine/core/pricing.js)
+//   proofPiece = the plan ({ out, sides, fits }) when the proof should show the finished, cut piece
 //   outputs = [{ kind: 'imposed', label, build: async () => ({ bytes, name }) }]
-export default function OrderPanel({ ctx, job, tool, title, quantity, recipe, summary, spec, defaultPaper, outputs = [], initial, disabled }) {
+export default function OrderPanel({ ctx, job, tool, title, quantity, recipe, summary, spec, defaultPaper, outputs = [], proofPiece, initial, disabled }) {
   const priceList = ctx.shop.priceList;
   const sticker = !!(spec.groups[0] && spec.groups[0].sticker);
   const fixedPaper = spec.groups.every((g) => g.gsm); // books choose paper by weight in their own card
@@ -78,7 +79,7 @@ export default function OrderPanel({ ctx, job, tool, title, quantity, recipe, su
       )}
 
       {order ? (
-        <OrderOutputs order={order} job={job} outputs={outputs} disabled={disabled} shopName={ctx.shop.shop.name} />
+        <OrderOutputs order={order} job={job} outputs={outputs} piece={proofPiece} disabled={disabled} shopName={ctx.shop.shop.name} />
       ) : (
         <div className="dialog-actions">
           <SendOrder

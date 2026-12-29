@@ -50,6 +50,9 @@ export const config = {
   uploadDir: path.resolve(root, process.env.UPLOAD_DIR || (testing ? './test-uploads' : './uploads')),
   maxUploadMb: Number(process.env.MAX_UPLOAD_MB) || 80,
   countryCode: String(process.env.DEFAULT_COUNTRY_CODE || '254').replace(/\D/g, ''),
+  // First-time setup: whoever makes the owner account must type this code. It is shown in the
+  // window where PrintHub runs, so a stranger who finds the address first cannot take the shop.
+  setupCode: process.env.SETUP_CODE || (testing ? 'setup-test' : String(crypto.randomInt(10000000, 100000000))),
   testing,
 };
 

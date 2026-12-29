@@ -70,6 +70,36 @@ export function computeStepRepeat({ sheetW, sheetH, itemW, itemH, margins, margi
   };
 }
 
+export const MIN_BORDER = 3; // mm, thinnest white border that still looks even after cutting
+export const MAX_BORDER = 7; // mm, wider than this no longer looks like a thin border
+
+/**
+ * WHITE BORDER layout: pieces edge to edge with one cut between them.
+ * First inside the printer's margins; and on the WHOLE sheet when that fits more. The strip
+ * the printer can't reach then falls inside the outer pieces, so every piece gets a white
+ * border at least that wide (all pieces the same, so it looks meant).
+ * Adds `border` (mm) and `wholeSheet` to the layout.
+ */
+export function computeBorderLayout({ sheetW, sheetH, itemW, itemH, margins, marks, allowRotate, evenCols = false }) {
+  const m = toMargins(margins);
+  const grid = (mm, withMarks) => computeStepRepeat({ sheetW, sheetH, itemW, itemH, margins: mm, gap: 0, bleed: 0, marks: withMarks, allowRotate, evenCols });
+  let best = { ...grid(m, marks), border: MIN_BORDER, wholeSheet: false };
+  if (marks) {
+    const plain = grid(m, false); // no room for cut marks
+    if (plain.count > best.count) best = { ...plain, border: MIN_BORDER, wholeSheet: false };
+  }
+  const whole = grid(0, false);
+  if (whole.count > best.count) {
+    const g = whole.grid;
+    const need = Math.max(m.left - g.x, m.right - (sheetW - g.x - g.w), m.top - g.y, m.bottom - (sheetH - g.y - g.h));
+    const border = Math.max(MIN_BORDER, Math.ceil(need * 2 - 1e-6) / 2);
+    if (border <= Math.min(MAX_BORDER, 0.08 * Math.min(itemW, itemH))) {
+      best = { ...whole, margins: m, margin: maxMargin(m), border, wholeSheet: true };
+    }
+  }
+  return best;
+}
+
 // How many items of `size` fit in `length` with `gap` between them.
 export function fitCount(length, size, gap) {
   if (size <= 0 || length < size) return 0;
