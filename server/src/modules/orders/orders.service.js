@@ -7,17 +7,17 @@
 import crypto from 'node:crypto';
 import { all, get, transaction } from '../../db.js';
 import { ORDER_STATUSES } from '../../schema.js';
-import { badRequest, notFound, HttpError } from '../../lib/errors.js';
+import { badRequest, notFound, unauthorized, HttpError } from '../../lib/errors.js';
 import { makeOrderCode, cleanOrderCode } from '../../lib/codes.js';
 import { normalizePhone } from '../../lib/phone.js';
-import { signCustomerToken } from '../../middleware/auth.js';
+import { signAccountToken } from '../../middleware/auth.js';
 import { cleanCustomerInput, findOrCreateCustomer } from '../customers/customers.service.js';
 import { recordFile, listFiles, copyStoredFile, discardUpload } from '../files/files.service.js';
-import { moneyFor, addEstimate, claimsFor, addClaim } from '../money/money.service.js';
+import { moneyFor, addEstimate, claimsFor, addClaim, agreedPrice } from '../money/money.service.js';
 import { shopData } from '../shop/shop.service.js';
 import { quotePrice, formatMoney } from '../../../../tools/imposition/digital-printer/engine/core/pricing.js';
-import { findProduct, cleanChoice } from '../../../../tools/imposition/digital-printer/engine/core/catalogue.js';
-import { pricingContext, priceProduct, productRecipe, productSummary, depositFor } from '../../../../tools/imposition/digital-printer/engine/core/productPrice.js';
+import { findProduct } from '../../../../tools/imposition/digital-printer/engine/core/catalogue.js';
+import { pricingContext, priceProduct, productRecipe, productSummary, depositFor, applyAgreed } from '../../../../tools/imposition/digital-printer/engine/core/productPrice.js';
 import { readyDate } from '../../../../tools/imposition/digital-printer/engine/core/workdays.js';
 
 // What the customer sees for each status (tracking page).
@@ -98,13 +98,13 @@ function fromTool(body, data) {
 function fromProduct(selection, common, data) {
   const product = findProduct(data.catalogue, String(selection.id || ''));
   if (!product || product.active === false) throw badRequest('That product is not available any more. Please choose again.');
-  const choice = cleanChoice(product, selection.choice);
   const extras = {
     artwork: common.artwork,
     speed: selection.speed === 'express' ? 'express' : 'standard',
     delivery: data.priceList.delivery && data.priceList.delivery.enabled === false ? 'collect' : common.delivery,
   };
-  const quote = priceProduct(product, choice, pricingContext(data), extras);
+  const quote = priceProduct(product, selection.choice, pricingContext(data), extras);
+  const { choice } = quote; // cleaned, and something this shop can really make
   return {
     tool: productRecipe(product, choice, quote).tool,
     quantity: choice.quantity,
@@ -117,6 +117,7 @@ function fromProduct(selection, common, data) {
   };
 }
 
+const newAccount = () => crypto.randomUUID();
 const newTrackKey = () => crypto.randomBytes(12).toString('base64url');
 
 async function insertOrder(tx, o) {
@@ -124,12 +125,12 @@ async function insertOrder(tx, o) {
   for (let tries = 0; !order && tries < 8; tries++) {
     order = await tx.get(
       `INSERT INTO orders (code, customer_id, tool, title, recipe, summary, quantity, notes, quote, client_key, due_at,
-                           track_key, source, created_by_staff_id, product_id, artwork, delivery, address, reorder_of)
-       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19)
+                           track_key, source, created_by_staff_id, product_id, artwork, delivery, address, reorder_of, account, contact_name)
+       VALUES ($1, $2, $3, $4, $5, $6, $7, $8, $9, $10, $11, $12, $13, $14, $15, $16, $17, $18, $19, $20, $21)
        ON CONFLICT (code) DO NOTHING RETURNING *`,
       [makeOrderCode(), o.customerId, o.tool, o.title, o.recipe, o.summary, o.quantity, o.notes,
         o.quote ? JSON.stringify(o.quote) : null, o.clientKey, o.dueAt,
-        newTrackKey(), o.source, o.staffId, o.productId, o.artwork, o.delivery, o.address, o.reorderOf || null]
+        newTrackKey(), o.source, o.staffId, o.productId, o.artwork, o.delivery, o.address, o.reorderOf || null, o.account, o.contactName]
     );
   }
   if (!order) throw new Error('Could not make a unique order code.');
@@ -137,7 +138,8 @@ async function insertOrder(tx, o) {
 }
 
 // What the phone gets back after sending (or repeating) an order.
-function sentAnswer(order, data, { staff = null, replay = false } = {}) {
+// open = this phone may open the whole account (it sent the order itself, or proved the phone number).
+function sentAnswer(order, data, { staff = null, replay = false, open = true } = {}) {
   const total = order.quote && order.quote.total ? order.quote.total : 0;
   return {
     code: order.code,
@@ -146,7 +148,7 @@ function sentAnswer(order, data, { staff = null, replay = false } = {}) {
     statusText: STATUS_TEXT[order.status],
     dueAt: order.due_at,
     estimate: total ? { total, currency: order.quote.currency || 'KES', deposit: depositFor(total, data.shop.pay.depositPct, data.priceList) } : null,
-    ...(staff ? { id: order.id } : { customerToken: signCustomerToken(order.customer_id) }),
+    ...(staff ? { id: order.id } : open ? { customerToken: signAccountToken(order.account) } : {}),
     ...(replay ? { replay: true } : {}),
   };
 }
@@ -154,9 +156,10 @@ function sentAnswer(order, data, { staff = null, replay = false } = {}) {
 // Public: a customer (or staff at the counter) sends an order.
 //   file  = accepted upload (files.service acceptUpload), or null when there is no design yet
 //   staff = set when a logged-in staff member typed the order in for a customer
+//   account = the account of the customer's phone, when it has ordered before
 // The price is worked out HERE from the shop's price list, never taken from the phone.
 // Sending the same clientKey again (double tap, retry on bad network) returns the first order.
-export async function createOrder(body, file, staff = null) {
+export async function createOrder(body, file, { staff = null, account = null } = {}) {
   const who = cleanCustomerInput(body);
   const common = cleanCommon(body);
   if (common.artwork === 'upload' && !file) throw badRequest('Please add your design, or choose “I need a design”.');
@@ -171,9 +174,14 @@ export async function createOrder(body, file, staff = null) {
     // Ready date: what the product needs, or later if the customer asked for later.
     const ready = made.days != null ? readyDate(new Date(), made.days, data.shop.closedDays) : null;
     const dueAt = ready && (!common.dueAt || common.dueAt < ready) ? ready : common.dueAt;
-    const customer = await findOrCreateCustomer(tx, who);
+    // A counter order starts its own account: its tracking link opens it, nothing else does.
+    const mine = (!staff && account) || newAccount();
+    const known = !staff && account
+      ? await tx.get('SELECT 1 FROM orders o JOIN customers cu ON cu.id = o.customer_id WHERE o.account = $1 AND cu.phone = $2 LIMIT 1', [account, who.phone])
+      : null;
+    const customer = await findOrCreateCustomer(tx, who, { rename: !!staff || !!known });
     const order = await insertOrder(tx, {
-      ...made, ...common, dueAt, customerId: customer.id,
+      ...made, ...common, dueAt, customerId: customer.id, account: mine, contactName: who.name,
       source: staff ? 'counter' : 'web', staffId: staff ? staff.id : null,
     });
     if (file) await recordFile(tx, order.id, common.artwork === 'upload' ? 'original' : 'reference', file, staff ? staff.id : null);
@@ -243,6 +251,7 @@ async function trackView(order, db = { all, get }) {
     claims: (await claimsFor(order.id, db)).map((c) => ({ reference: c.reference, amount: c.amount, status: c.status, at: c.at })),
     proof: order.proof_state ? { state: order.proof_state, mime: proof ? proof.mime : null, name: proof ? proof.name : null, at: proof ? proof.createdAt : null } : null,
     canReorder: order.status !== 'cancelled',
+    agreed: agreedPrice(order, money.total),
     events: events.map((e) => ({
       at: e.at,
       kind: e.kind,
@@ -325,9 +334,13 @@ export async function claimPayment(code, access, body = {}) {
   return trackView(await get('SELECT * FROM orders WHERE id = $1', [id]));
 }
 
-// "Order again": the same job at today's prices, with the design the shop last printed from.
-export async function reorder(code, access, { quantity, clientKey } = {}, staff = null) {
+// "Order again": the same job at today's prices (or the price the shop agreed), with the design the shop last printed from.
+export async function reorder(code, access, { quantity, clientKey } = {}, { staff = null, account = null } = {}) {
   const source = await findTracked({ get }, code, access);
+  // A shared tracking link opens ONE order. Repeating it does not open the other orders of that
+  // account: only the account itself, or the right phone number, does.
+  const samePhone = await get('SELECT 1 FROM customers WHERE id = $1 AND phone = $2', [source.customer_id, normalizePhone(access.phone)]);
+  const open = !!samePhone || (!!account && account === source.account);
   if (source.status === 'cancelled') throw badRequest('A cancelled order cannot be repeated. Please make a new order.');
   // The fixed design if the shop made one, else what the customer sent.
   const design = (await latestFile({ get }, source.id, ['operator'])) || (await latestFile({ get }, source.id, ['original']));
@@ -340,7 +353,7 @@ export async function reorder(code, access, { quantity, clientKey } = {}, staff 
         const before = await tx.get('SELECT * FROM orders WHERE client_key = $1', [key]);
         if (before) {
           await discardUpload(copy ? { path: copy.fullPath } : null);
-          return sentAnswer(before, data, { staff, replay: true });
+          return sentAnswer(before, data, { staff, replay: true, open });
         }
       }
       const common = {
@@ -365,8 +378,12 @@ export async function reorder(code, access, { quantity, clientKey } = {}, staff 
           quote: spec && Array.isArray(spec.groups) ? { ...quotePrice(spec, options, data.priceList), options, spec } : null,
         };
       }
+      if (made.quote) {
+        const agreed = agreedPrice(source, (await moneyFor(source.id, tx, { withEntries: false })).total);
+        made.quote = applyAgreed(made.quote, agreed, data.priceList);
+      }
       const order = await insertOrder(tx, {
-        ...made, ...common, customerId: source.customer_id, reorderOf: source.id,
+        ...made, ...common, customerId: source.customer_id, reorderOf: source.id, account: source.account || newAccount(), contactName: source.contact_name,
         dueAt: readyDate(new Date(), made.days ?? data.shop.turnaroundDays, data.shop.closedDays),
         recipe: { ...made.recipe, reorderOf: source.code },
         source: 'reorder', staffId: staff ? staff.id : null,
@@ -377,7 +394,7 @@ export async function reorder(code, access, { quantity, clientKey } = {}, staff 
         `INSERT INTO order_events (order_id, staff_id, kind, data, public) VALUES ($1, $2, 'created', $3, TRUE)`,
         [order.id, staff ? staff.id : null, { status: 'new', source: 'reorder', message: `Same as order ${source.code}` }]
       );
-      return sentAnswer(order, data, { staff });
+      return sentAnswer(order, data, { staff, open });
     });
   } catch (e) {
     await discardUpload(copy ? { path: copy.fullPath } : null);
@@ -385,27 +402,49 @@ export async function reorder(code, access, { quantity, clientKey } = {}, staff 
   }
 }
 
-// "My orders": everything this customer has ordered, newest first.
-export async function customerOrders(customerId) {
-  const customer = await get('SELECT id, name, phone FROM customers WHERE id = $1', [customerId]);
-  if (!customer) throw notFound('Customer not found.');
+// "My orders" for one phone, newest first: the orders of its account, plus orders whose
+// tracking link it knows (keys = [{ code, key }], e.g. an order staff typed in for them).
+export async function accountOrders(account, keys = []) {
+  const pairs = (Array.isArray(keys) ? keys : [])
+    .map((k) => [cleanOrderCode(k && k.code), String((k && k.key) || '')])
+    .filter(([code, key]) => code && key.length >= 12)
+    .slice(0, 60);
+  const where = [];
+  const params = [];
+  if (account) {
+    params.push(account);
+    where.push('o.account = $1');
+  }
+  for (const [code, key] of pairs) {
+    params.push(code, key);
+    where.push(`(o.code = $${params.length - 1} AND o.track_key = $${params.length})`);
+  }
+  if (!where.length) throw unauthorized('Enter your phone number and an order code to see your orders.');
   const rows = await all(
     `SELECT o.code, o.track_key AS "key", o.title, o.quantity, o.status, o.created_at AS "createdAt", o.due_at AS "dueAt",
             o.product_id AS "productId", o.proof_state AS "proofState", o.summary->>'detail' AS detail,
-            o.artwork, o.recipe->'product'->'choice' AS choice,
+            o.artwork, o.recipe->'product'->'choice' AS choice, o.quote, o.keep_price,
+            coalesce(o.contact_name, cu.name) AS name, cu.phone,
             (SELECT coalesce(sum(amount_cents), 0) FROM order_ledger l WHERE l.order_id = o.id AND l.kind = 'charge')::float8 / 100 AS "total",
             (SELECT coalesce(sum(CASE kind WHEN 'payment' THEN amount_cents WHEN 'refund' THEN -amount_cents ELSE 0 END), 0)
                FROM order_ledger l WHERE l.order_id = o.id)::float8 / 100 AS "paid"
-       FROM orders o WHERE o.customer_id = $1 ORDER BY o.created_at DESC LIMIT 60`,
-    [customerId]
+       FROM orders o JOIN customers cu ON cu.id = o.customer_id
+      WHERE ${where.join(' OR ')} ORDER BY o.created_at DESC, o.id DESC LIMIT 60`,
+    params
   );
-  return { customer: { name: customer.name, phone: customer.phone }, orders: rows.map((o) => ({ ...o, statusText: STATUS_TEXT[o.status] })) };
+  return {
+    customer: rows.length ? { name: rows[0].name, phone: rows[0].phone } : null,
+    orders: rows.map(({ quote, keep_price: keepPrice, name: _n, phone: _p, ...o }) => ({
+      ...o, statusText: STATUS_TEXT[o.status], agreed: agreedPrice({ code: o.code, quote, keep_price: keepPrice }, o.total),
+    })),
+  };
 }
 
-// A new phone: the customer proves who they are with their phone number and any of their order codes.
+// A new phone: the phone number and one order code open the account THAT order belongs to.
+// (An order someone else made with the same number is in their own account, not in this one.)
 export async function customerLogin({ phone, code }) {
   const order = await findTracked({ get }, code, { phone });
-  return { customerToken: signCustomerToken(order.customer_id), ...(await customerOrders(order.customer_id)) };
+  return { customerToken: signAccountToken(order.account), ...(await accountOrders(order.account)) };
 }
 
 // ---------- the staff side ----------
@@ -414,7 +453,7 @@ const LIST_SQL = `
   SELECT o.id, o.code, o.tool, o.title, o.quantity, o.status, o.created_at AS "createdAt", o.updated_at AS "updatedAt",
          o.summary, o.quote, o.due_at AS "dueAt", o.source, o.artwork, o.delivery, o.address,
          o.product_id AS "productId", o.proof_state AS "proofState", o.reorder_of AS "reorderOf", o.track_key AS "trackKey",
-         cu.id AS "customerId", cu.name AS "customerName", cu.phone AS "customerPhone",
+         cu.id AS "customerId", coalesce(o.contact_name, cu.name) AS "customerName", cu.name AS "knownName", cu.phone AS "customerPhone",
          s.id AS "assignedId", s.name AS "assignedName",
          (SELECT coalesce(sum(amount_cents), 0) FROM order_ledger l WHERE l.order_id = o.id AND l.kind = 'charge')::float8 / 100 AS "total",
          (SELECT coalesce(sum(CASE kind WHEN 'payment' THEN amount_cents WHEN 'refund' THEN -amount_cents ELSE 0 END), 0)
@@ -437,7 +476,7 @@ export async function listOrders({ status = 'open', q = '', limit = 100 } = {}) 
   const text = String(q || '').trim();
   if (text) {
     params.push(`%${text}%`);
-    where.push(`(o.code ILIKE $${params.length} OR o.title ILIKE $${params.length} OR cu.name ILIKE $${params.length} OR cu.phone ILIKE $${params.length})`);
+    where.push(`(o.code ILIKE $${params.length} OR o.title ILIKE $${params.length} OR cu.name ILIKE $${params.length} OR o.contact_name ILIKE $${params.length} OR cu.phone ILIKE $${params.length})`);
   }
   params.push(Math.min(500, Number(limit) || 100));
   const order = status === 'open' ? 'o.due_at ASC NULLS LAST, o.created_at ASC' : 'o.created_at DESC';
@@ -452,7 +491,7 @@ export async function listOrders({ status = 'open', q = '', limit = 100 } = {}) 
 export async function getOrder(id) {
   const order = await get(`${LIST_SQL} WHERE o.id = $1`, [id]);
   if (!order) throw notFound('Order not found.');
-  const full = await get('SELECT o.recipe, o.notes, o.track_key, r.code AS "reorderCode" FROM orders o LEFT JOIN orders r ON r.id = o.reorder_of WHERE o.id = $1', [id]);
+  const full = await get('SELECT o.code, o.quote, o.keep_price, o.recipe, o.notes, o.track_key, r.code AS "reorderCode" FROM orders o LEFT JOIN orders r ON r.id = o.reorder_of WHERE o.id = $1', [id]);
   const events = await all(
     `SELECT e.id, e.kind, e.data, e.public, e.created_at AS "at", s.name AS "staffName"
        FROM order_events e LEFT JOIN staff s ON s.id = e.staff_id
@@ -465,7 +504,7 @@ export async function getOrder(id) {
   return {
     ...order, recipe: full.recipe, notes: full.notes, trackKey: full.track_key, reorderCode: full.reorderCode, statusText: STATUS_TEXT[order.status],
     files: await listFiles(id), events, money: { ...money, depositDue: Math.max(0, Math.round((deposit - money.paid) * 100) / 100) },
-    claimList: await claimsFor(id),
+    claimList: await claimsFor(id), keepPrice: full.keep_price, agreed: agreedPrice(full, money.total),
   };
 }
 
@@ -558,7 +597,7 @@ export async function updateOrder(staffId, id, patch = {}) {
 export async function reorderById(staff, id, body = {}) {
   const o = await get('SELECT code, track_key FROM orders WHERE id = $1', [id]);
   if (!o) throw notFound('Order not found.');
-  return reorder(o.code, { key: o.track_key }, body, staff);
+  return reorder(o.code, { key: o.track_key }, body, { staff });
 }
 
 // Staff: a note only staff can see.

@@ -10,7 +10,7 @@ export const DEFAULT_PRINTER = {
   name: 'My printer',
   margins: { top: 5, right: 5, bottom: 5, left: 5 },
   measured: false,
-  sheets: ['A4', 'A3', 'SRA3'],
+  sheets: ['A3', 'A4'], // a shop with SRA3 paper adds it to its own printer
   defaultSheet: 'A3',
   orientation: 'portrait',
   duplex: true,

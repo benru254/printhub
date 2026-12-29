@@ -6,7 +6,7 @@ import assert from 'node:assert/strict';
 import { PDFDocument, rgb } from 'pdf-lib';
 import {
   DEFAULT_CATALOGUE, DEFAULT_PRICE_LIST, cleanCatalogue, cleanChoice, findProduct, activeProducts, choiceText, sizeText,
-  pricingContext, priceProduct, priceLadder, fromPrice, tablePrice, depositFor, offsetQuote, piecesPerSheet, productRecipe, productSummary,
+  pricingContext, priceProduct, priceLadder, fromPrice, tablePrice, depositFor, offsetQuote, productRecipe, productSummary,
   fullPriceList, cleanPriceList, quotePrice,
   planLargeFormat, buildLargeFormatPdf, getLargeFormatWarnings, splitCount, panelLength, eyeletPoints, finishToSettings,
   planCards, buildCardsPdf, CARD_DEFAULTS, normalizePrinter, PRINTER_TEMPLATES, SHEET_ORDER, cardStartState, PRESS_STRIP,
@@ -54,7 +54,7 @@ test('catalogue: a broken list is refused with a clear message', () => {
 test('choice: anything the product does not offer becomes its default', () => {
   const cards = product('business-cards');
   const c = cleanChoice(cards, { quantity: 'abc', size: 'A0', paper: 'gold', sides: 7, laminate: 'velvet', w: 9000, h: 1 });
-  assert.deepEqual(c, { quantity: 100, size: '90x55', w: 90, h: 55, paper: 'card300', colour: true, laminate: 'none', sides: 2 });
+  assert.deepEqual(c, { quantity: 100, size: '90x55', w: 90, h: 55, paper: 'card300', colour: true, laminate: 'none', edge: 'full', sides: 2 });
   // Business cards have no "own size"; stickers do.
   assert.equal(cleanChoice(cards, { size: 'custom', w: 60, h: 60 }).size, '90x55');
   const st = cleanChoice(product('stickers'), { size: 'custom', w: 62.4, h: 38 });
@@ -80,28 +80,20 @@ test('sizes read the way people say them', () => {
 
 // ---------- product prices ----------
 
-test('pieces per sheet: priced the economical way shops quote', () => {
-  const m = { top: 5, right: 5, bottom: 5, left: 5 };
-  assert.equal(piecesPerSheet({ w: 148, h: 210, sheetW: 297, sheetH: 420, margins: m }).count, 4); // 4 A5 from an A3
-  assert.equal(piecesPerSheet({ w: 210, h: 297, sheetW: 297, sheetH: 420, margins: m }).count, 2);
-  assert.equal(piecesPerSheet({ w: 90, h: 55, sheetW: 297, sheetH: 420, margins: m }).count, 21);
-  const full = piecesPerSheet({ w: 297, h: 420, sheetW: 297, sheetH: 420, margins: m });
-  assert.deepEqual([full.count, full.fullSheet], [1, true]);
-  assert.equal(piecesPerSheet({ w: 500, h: 500, sheetW: 297, sheetH: 420, margins: m }).count, 0);
-});
-
 test('business cards: the price is built from the price list', () => {
   const q = priceProduct(product('business-cards'), { quantity: 100 }, ctx);
-  // 100 cards, 21 per A3 = 5 sheets × (25 card + 2 × 30 colour) = 425, cutting 100 + 5 × 2 = 110 -> 535 -> 540
-  assert.deepEqual([q.route, q.ups, q.sheets, q.production, q.total, q.each], ['digital', 21, 5, 540, 540, 5.4]);
+  // Colour to the edge: 16 per A3 = 7 sheets × (25 card + 2 × 30 colour) = 595, cutting 100 + 7 × 2 = 114 -> 709 -> 710
+  assert.deepEqual([q.route, q.ups, q.sheets, q.production, q.total, q.each], ['digital', 16, 7, 710, 710, 7.1]);
+  // White border: 21 per A3 = 5 sheets = 425 + 110 -> 540
+  assert.equal(priceProduct(product('business-cards'), { quantity: 100, edge: 'border' }, ctx).total, 540);
   assert.equal(q.lines.length, 2);
   // One side and lamination change it.
-  assert.equal(priceProduct(product('business-cards'), { quantity: 100, sides: 1 }, ctx).total, 390); // 5 × 55 + 110 = 385
-  assert.equal(priceProduct(product('business-cards'), { quantity: 100, laminate: 'matt' }, ctx).total, 790); // + 5 × 2 × 25
+  assert.equal(priceProduct(product('business-cards'), { quantity: 100, sides: 1 }, ctx).total, 500); // 7 × 55 + 114 = 499
+  assert.equal(priceProduct(product('business-cards'), { quantity: 100, laminate: 'matt' }, ctx).total, 1060); // + 7 × 2 × 25
   // A tiny job is never below the minimum order.
   const one = priceProduct(product('posters'), { quantity: 1 }, ctx);
   assert.deepEqual([one.total, one.atMinimum], [300, true]);
-  assert.equal(fromPrice(product('business-cards'), ctx), 540);
+  assert.equal(fromPrice(product('business-cards'), ctx), 710);
 });
 
 test('a size too big for the shop sheets is "price on request", never a wrong price', () => {
@@ -115,11 +107,11 @@ test('price table: the shop pins a price; other options add what they cost', () 
   assert.equal(priceProduct(cards, { quantity: 500 }, ctx).total, 1500);
   assert.equal(priceProduct(cards, { quantity: 300 }, ctx).total, 1000); // half way between
   assert.equal(priceProduct(cards, { quantity: 1000 }, ctx).total, 3000); // 3 each, like the last row
-  // Matt lamination on 100 cards costs 5 sheets × 2 sides × 25 = 250 more than the table price.
+  // Matt lamination on 100 cards costs 7 sheets × 2 sides × 25 = 350 more than the table price.
   const lam = priceProduct(cards, { quantity: 100, laminate: 'matt' }, ctx);
-  assert.deepEqual([lam.total, lam.fromTable, lam.lines.length], [750, true, 2]);
-  // One side is cheaper than the table's two sides: 5 sheets × 30 less.
-  assert.equal(priceProduct(cards, { quantity: 100, sides: 1 }, ctx).total, 350);
+  assert.deepEqual([lam.total, lam.fromTable, lam.lines.length], [850, true, 2]);
+  // One side is cheaper than the table's two sides: 7 sheets × 30 less = 290, but never below the minimum order.
+  assert.equal(priceProduct(cards, { quantity: 100, sides: 1 }, ctx).total, 300);
   assert.equal(tablePrice([{ qty: 100, price: 500 }], 20), 500); // below the list: the smallest price
   assert.equal(tablePrice([], 20), null);
   assert.equal(priceProduct({ ...cards, priceTable: [{ qty: '100', price: '500' }] }, { quantity: 100 }, ctx).total, 500); // typed as text
@@ -158,14 +150,14 @@ test('the quantity buttons show the saving per piece', () => {
 test('extras: design help, express and delivery are added on top, the deposit is rounded', () => {
   const inv = product('invitation-cards'); // 2 days, so express (1 day) is on offer
   const plain = priceProduct(inv, { quantity: 100 }, ctx);
-  assert.deepEqual([plain.total, plain.days, plain.express.offered, plain.express.amount], [850, 2, true, 260]);
+  assert.deepEqual([plain.total, plain.days, plain.express.offered, plain.express.amount], [1530, 2, true, 460]);
   const all = priceProduct(inv, { quantity: 100 }, ctx, { artwork: 'design', speed: 'express', delivery: 'deliver' });
-  assert.deepEqual(all.extras.map((l) => [l.key, l.amount]), [['design', 500], ['express', 260], ['delivery', 200]]);
-  assert.deepEqual([all.production, all.total, all.days, all.speed], [850, 1810, 1, 'express']);
+  assert.deepEqual(all.extras.map((l) => [l.key, l.amount]), [['design', 500], ['express', 460], ['delivery', 200]]);
+  assert.deepEqual([all.production, all.total, all.days, all.speed], [1530, 2690, 1, 'express']);
   // A product can have its own design fee; delivery switched off is never charged.
-  assert.equal(priceProduct({ ...inv, designFee: 1200 }, { quantity: 100 }, ctx, { artwork: 'design' }).total, 2050);
+  assert.equal(priceProduct({ ...inv, designFee: 1200 }, { quantity: 100 }, ctx, { artwork: 'design' }).total, 2730);
   const noDelivery = pricingContext({ priceList: { ...DEFAULT_PRICE_LIST, delivery: { enabled: false, fee: 200 } } });
-  assert.equal(priceProduct(inv, { quantity: 100 }, noDelivery, { delivery: 'deliver' }).total, 850);
+  assert.equal(priceProduct(inv, { quantity: 100 }, noDelivery, { delivery: 'deliver' }).total, 1530);
   assert.equal(depositFor(1810, 50, ctx.priceList), 910);
   assert.equal(depositFor(1810, 0, ctx.priceList), 0);
   assert.equal(depositFor(300, 100, ctx.priceList), 300);
@@ -195,7 +187,7 @@ test('booklets and receipt books: pages, covers, copies and numbering', () => {
   const pads = product('receipt-books');
   const c = cleanChoice(pads, { quantity: 5, parts: 2, sets: 50, numberFrom: 251 });
   const q = priceProduct(pads, c, ctx);
-  assert.equal(q.sheets, 125); // 5 books × 50 sets × 2 copies = 500 A5 leaves, 4 per A3
+  assert.equal(q.sheets, 126); // 5 books × 50 sets = 250 A5, 4 per A3 = 63 sheets for each of the 2 copies
   const recipe = productRecipe(pads, c, q);
   assert.equal(recipe.tool, 'cutstack');
   assert.deepEqual(recipe.extra.numbering, { start: 251, count: 250, parts: 2, perBook: 50 });

@@ -28,6 +28,20 @@ export const FINISHING = {
   laminate: 'Lamination (lasts longer outdoors)',
 };
 
+// The edge of a flat piece. It decides how many fit on a sheet, so it changes the price:
+// 4 A5 fit on an A3 only with a white border, because printers can't print to the paper's edge.
+export const EDGES = {
+  border: 'Thin white border',
+  full: 'Colour to the edge',
+};
+
+// The edges a product offers, first = default. Stickers cut around the design have none.
+export function productEdges(product) {
+  if (product.kind === 'pad') return product.edges && product.edges.length ? product.edges : ['border'];
+  if (product.kind !== 'sheet' || product.cut === 'contour') return [];
+  return product.edges && product.edges.length ? product.edges : ['border', 'full'];
+}
+
 const A = { A6: [105, 148], A5: [148, 210], A4: [210, 297], A3: [297, 420], DL: [99, 210] };
 const size = (id, name, w, h) => ({ id, name, w, h });
 const paper = (id) => size(id, id, A[id][0], A[id][1]);
@@ -42,7 +56,7 @@ export const DEFAULT_CATALOGUE = {
       sizes: [size('90x55', '90 × 55 mm', 90, 55), size('85x55', '85 × 55 mm', 85, 55)],
       quantities: [100, 200, 500, 1000], unit: 'cards',
       papers: ['card300', 'card350', 'card250'], sides: [2, 1], laminate: ['none', 'matt', 'gloss'],
-      cut: 'guillotine', days: 1, offset: true,
+      edges: ['full', 'border'], cut: 'guillotine', days: 1, offset: true,
     },
     {
       id: 'flyers', name: 'Flyers', group: 'cards', kind: 'sheet', icon: 'flyer', popular: true,
@@ -50,7 +64,7 @@ export const DEFAULT_CATALOGUE = {
       sizes: [paper('A5'), paper('A6'), paper('DL'), paper('A4')],
       quantities: [50, 100, 250, 500, 1000, 5000], unit: 'flyers',
       papers: ['art130', 'art170', 'bond80'], sides: [1, 2], laminate: ['none'],
-      cut: 'guillotine', days: 1, offset: true,
+      edges: ['border', 'full'], cut: 'guillotine', days: 1, offset: true,
     },
     {
       id: 'posters', name: 'Posters', group: 'cards', kind: 'sheet', icon: 'poster', popular: true,
@@ -58,7 +72,7 @@ export const DEFAULT_CATALOGUE = {
       sizes: [paper('A3'), paper('A4')],
       quantities: [1, 5, 10, 25, 50, 100], unit: 'posters',
       papers: ['art170', 'card250', 'art130'], sides: [1], laminate: ['none', 'matt', 'gloss'],
-      cut: 'none', days: 1, offset: true,
+      edges: ['border', 'full'], cut: 'none', days: 1, offset: true,
     },
     {
       id: 'invitation-cards', name: 'Invitation cards', group: 'cards', kind: 'sheet', icon: 'invite',
@@ -66,7 +80,7 @@ export const DEFAULT_CATALOGUE = {
       sizes: [paper('A6'), paper('A5'), paper('DL')],
       quantities: [20, 50, 100, 200, 500], unit: 'cards',
       papers: ['card300', 'card250', 'card350'], sides: [1, 2], laminate: ['none', 'matt', 'gloss'],
-      cut: 'guillotine', days: 2,
+      edges: ['full', 'border'], cut: 'guillotine', days: 2,
     },
     {
       id: 'certificates', name: 'Certificates', group: 'cards', kind: 'sheet', icon: 'certificate',
@@ -74,7 +88,7 @@ export const DEFAULT_CATALOGUE = {
       sizes: [paper('A4')],
       quantities: [1, 10, 25, 50, 100], unit: 'certificates',
       papers: ['card250', 'card300'], sides: [1], laminate: ['none'],
-      cut: 'none', days: 1,
+      edges: ['border'], cut: 'none', days: 1,
     },
     {
       id: 'letterheads', name: 'Letterheads', group: 'cards', kind: 'sheet', icon: 'letterhead',
@@ -82,7 +96,7 @@ export const DEFAULT_CATALOGUE = {
       sizes: [paper('A4')],
       quantities: [100, 250, 500, 1000, 2000], unit: 'sheets',
       papers: ['bond80'], sides: [1], laminate: ['none'],
-      cut: 'guillotine', days: 2, offset: true,
+      edges: ['border'], cut: 'guillotine', days: 2, offset: true,
     },
     {
       id: 'stickers', name: 'Stickers & labels', group: 'stickers', kind: 'sheet', icon: 'sticker', popular: true,
@@ -117,7 +131,7 @@ export const DEFAULT_CATALOGUE = {
       sizes: [paper('A5'), paper('A6'), paper('A4')],
       quantities: [5, 10, 20, 50, 100], unit: 'books',
       papers: ['ncr'], colours: ['mono', 'colour'],
-      parts: [2, 3, 1], sets: [50, 100],
+      edges: ['border'], parts: [2, 3, 1], sets: [50, 100],
       days: 3,
     },
     {
@@ -216,6 +230,9 @@ export function cleanChoice(product, raw = {}) {
   c.colour = oneOf(colours, r.colour === false || r.colour === 'mono' ? 'mono' : r.colour === true || r.colour === 'colour' ? 'colour' : null, colours[0]) === 'colour';
   c.laminate = oneOf(product.laminate || ['none'], r.laminate, (product.laminate || ['none'])[0]);
 
+  const edges = productEdges(product);
+  if (edges.length) c.edge = oneOf(edges, r.edge, edges[0]);
+
   if (product.kind === 'sheet') {
     c.sides = oneOf(product.sides || [1], Number(r.sides), (product.sides || [1])[0]);
   } else if (product.kind === 'booklet') {
@@ -267,6 +284,7 @@ export function choiceText(product, choice, priceList) {
   if (p) parts.push(p.name);
   parts.push(choice.colour ? 'colour' : 'black & white');
   if (product.kind === 'sheet' && (product.sides || []).length > 1) parts.push(choice.sides === 2 ? 'both sides' : 'one side');
+  if (choice.edge && product.kind === 'sheet') parts.push(choice.edge === 'full' ? 'colour to the edge' : 'white border');
   if (choice.laminate && choice.laminate !== 'none') parts.push(`${choice.laminate} lamination`);
   return parts.join(' · ');
 }
@@ -339,6 +357,8 @@ export function cleanCatalogue(input) {
     if (colours.length) out.colours = colours;
     const laminate = ids(p.laminate).filter((l) => ['none', 'matt', 'gloss'].includes(l));
     out.laminate = laminate.length ? laminate : ['none'];
+    const edges = ids(p.edges).filter((e) => EDGES[e]);
+    if (edges.length && kind !== 'booklet') out.edges = edges;
     if (kind === 'sheet') {
       const sides = [...new Set((Array.isArray(p.sides) ? p.sides : [1]).map(Number).filter((s) => s === 1 || s === 2))];
       out.sides = sides.length ? sides : [1];

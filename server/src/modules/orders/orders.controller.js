@@ -10,7 +10,7 @@ export async function create(req, res) {
   let info = null;
   try {
     info = req.file ? await acceptUpload(req.file) : null; // no file: "I need a design" or "I'll send it later"
-    const result = await orders.createOrder(req.body || {}, info, req.staff || null);
+    const result = await orders.createOrder(req.body || {}, info, { staff: req.staff || null, account: req.account || null });
     if (result.replay && info) await discardUpload({ path: info.fullPath }); // sent twice: keep only the first file
     res.status(result.replay ? 200 : 201).json(result);
   } catch (e) {
@@ -52,12 +52,12 @@ export async function customerFile(req, res) {
 }
 
 export async function reorder(req, res) {
-  const result = await orders.reorder(req.params.code, access(req), req.body || {}, req.staff || null);
+  const result = await orders.reorder(req.params.code, access(req), req.body || {}, { staff: req.staff || null, account: req.account || null });
   res.status(result.replay ? 200 : 201).json(result);
 }
 
 export async function myOrders(req, res) {
-  res.json(await orders.customerOrders(req.customerId));
+  res.json(await orders.accountOrders(req.account || null, (req.body || {}).keys));
 }
 
 export async function customerLogin(req, res) {

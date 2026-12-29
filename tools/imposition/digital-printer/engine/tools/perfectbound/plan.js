@@ -13,7 +13,7 @@ import { round1 } from '../../core/units.js';
 import { computeStepRepeat } from '../cards/layout.js';
 import { resolveSettings, MAX_BLEED } from '../cards/settings.js';
 import { saddleSheets } from '../booklet/order.js';
-import { PAPERS, bestBookletSheet } from '../booklet/plan.js';
+import { PAPERS, bestBookletSheet, fitSpread } from '../booklet/plan.js';
 
 export const SIGNATURE_SIZES = [4, 8, 16, 32];
 
@@ -34,6 +34,7 @@ export const PERFECT_DEFAULTS = {
   grind: 0, // mm milled off the spine edge of every page (adds space at the spine)
   spineText: '',
   shrink: 'auto',
+  ups: 'auto', // see BOOKLET_DEFAULTS
 };
 
 export const MIN_SPINE_MM = 3; // thinner than this is hard to glue
@@ -105,22 +106,10 @@ export function planPerfectBound({ geometry, base, overrides = {}, customSheets 
   };
   const spreadW = 2 * (W + grind);
   const sheet = orientSheet(getSheet(base.sheet, customSheets), base.orientation);
-  const layoutAt = (sh, scale) => computeStepRepeat({ sheetW: sh.w, sheetH: sh.h, itemW: spreadW * scale, itemH: H * scale, ...settingsFor });
-  const layoutFor = (sh) => layoutAt(sh, 1);
-
-  let scale = 1;
-  let layout = layoutAt(sheet, 1);
-  if (!layout.count && b.shrink !== 'off' && layoutAt(sheet, 0.5).count) {
-    let lo = 0.5;
-    let hi = 1;
-    for (let k = 0; k < 20; k++) {
-      const mid = (lo + hi) / 2;
-      if (layoutAt(sheet, mid).count) lo = mid;
-      else hi = mid;
-    }
-    scale = Math.floor(lo * 1000) / 1000;
-    layout = layoutAt(sheet, scale);
-  }
+  const layoutAt = (sh, scale, marks = settings.marks) => computeStepRepeat({ sheetW: sh.w, sheetH: sh.h, itemW: spreadW * scale, itemH: H * scale, ...settingsFor, marks });
+  const bareCount = (sh) => computeStepRepeat({ sheetW: sh.w, sheetH: sh.h, itemW: spreadW, itemH: H, margins: 0, gap: 0, bleed: 0, marks: false, allowRotate: settings.allowRotate }).count;
+  const layoutFor = (sh) => fitSpread({ layoutAt: (s, marks) => layoutAt(sh, s, marks), marks: settings.marks, bare: bareCount(sh), ups: b.ups, shrink: b.ups === 'max' ? b.shrink : 'off' }).layout;
+  const { scale, layout } = fitSpread({ layoutAt: (s, marks) => layoutAt(sheet, s, marks), marks: settings.marks, bare: bareCount(sheet), ups: b.ups, shrink: b.shrink });
 
   // Spine and cover
   const coverPaper = COVER_PAPERS.find((p) => p.gsm === Number(b.coverPaper)) || COVER_PAPERS[2];

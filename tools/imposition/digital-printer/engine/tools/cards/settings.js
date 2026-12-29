@@ -13,6 +13,12 @@ export const CARD_DEFAULTS = {
   size: null, // null = original size, or { w, h } in mm
   fitMode: 'fill', // used when the new size has a different shape
   makeBleed: 'auto', // 'auto' | 'mirror' | 'stretch' | 'off'  (only used when the file has no bleed)
+  // How the edge of the finished piece looks (see plan.js):
+  //   null     : automatic, from the file
+  //   'full'   : colour right to the edge. Always 3 mm bleed (made when the file has none), so fewer fit.
+  //   'border' : a thin white border. Pieces touch each other and may use the WHOLE sheet
+  //              (4 A5 on an A3), because nothing important is in the strip the printer can't reach.
+  edge: null,
   shape: 'rect', // 'rect' | 'rounded' | 'ellipse'
   radius: 3, // corner radius in mm (rounded shape)
   cutter: 'guillotine', // 'guillotine' (straight cuts, cut marks) | 'plotter' (sticker cutter, cut lines)

@@ -160,6 +160,18 @@ const STATEMENTS = [
   `CREATE INDEX IF NOT EXISTS payment_claims_order_idx ON payment_claims (order_id)`,
   // The same code cannot be claimed twice (unless the first claim was rejected).
   `CREATE UNIQUE INDEX IF NOT EXISTS payment_claims_reference_idx ON payment_claims (upper(reference)) WHERE status <> 'rejected'`,
+
+  // ---- Part 11: safer customer accounts, agreed prices ----
+
+  // Which PHONE (device) sent the order. "My orders" shows the orders of one account, never
+  // every order with the same phone number: anyone can type someone else's number.
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS account TEXT`,
+  `UPDATE orders SET account = 'old-' || customer_id WHERE account IS NULL`,
+  `CREATE INDEX IF NOT EXISTS orders_account_idx ON orders (account)`,
+  // The name typed on this order. The customer's own name is not changed by a stranger using their number.
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS contact_name TEXT`,
+  // true = a price the staff agreed for this order is used again for "Order again".
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS keep_price BOOLEAN NOT NULL DEFAULT TRUE`,
 ];
 
 export async function migrate() {
