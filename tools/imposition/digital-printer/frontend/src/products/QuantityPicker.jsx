@@ -58,6 +58,13 @@ export default function QuantityPicker({ product, ladder, value, onChange, curre
 export function SamePriceHint({ quote, onTake }) {
   if (!quote || !quote.pricedAs || quote.pricedAs <= quote.quantity) return null;
   const n = quote.pricedAs.toLocaleString('en-KE');
+  if (quote.minQty) {
+    return (
+      <p className="ok-text same-price">
+        The smallest order is {quote.minQty.toLocaleString('en-KE')}, so {quote.quantity.toLocaleString('en-KE')} cost the same. <button type="button" className="link-btn" onClick={() => onTake(quote.pricedAs)}>Take {n}</button>
+      </p>
+    );
+  }
   return (
     <p className="ok-text same-price">
       {n} costs the same. <button type="button" className="link-btn" onClick={() => onTake(quote.pricedAs)}>Take {n}</button>

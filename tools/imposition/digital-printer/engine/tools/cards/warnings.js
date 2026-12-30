@@ -146,7 +146,12 @@ export function getCardWarnings({ plan, geometry, imageInfo, safety }) {
     }
   }
 
-  if (plan.border) {
+  if (plan.edge === 'touch') {
+    add('touching', plan.edgeMixed ? 'caution' : 'info', plan.edgeMixed ? 'The edge has more than one colour' : 'Cards touch each other',
+      plan.edgeMixed
+        ? 'The pieces touch, so a cut that is a hair off shows a line of the next piece. Choose "Colour to edge" to leave space between them (fewer fit).'
+        : 'The edge of the design is one colour, so the pieces share one cut and more fit. On the outside of the sheet, cut a hair inside the marks.');
+  } else if (plan.border) {
     // no bleed is needed, and shared cut lines are meant
   } else if (plan.madeBleed && settings.bleedUsed > 0) {
     add('bleed-made', 'info', `We made ${fmtMm(settings.bleedUsed)} mm bleed`,
@@ -158,7 +163,7 @@ export function getCardWarnings({ plan, geometry, imageInfo, safety }) {
     add('no-bleed', 'info', 'No bleed',
       'Bleed is extra colour past the cut line. Without it, designs with colour touching the edge can show a thin white line after cutting. Designs with white edges are fine.', true);
   }
-  if (settings.bleedUsed === 0 && !plan.border) {
+  if (settings.bleedUsed === 0 && !plan.border && plan.edge !== 'touch') {
     if (settings.gap === 0) {
       if (layout.sharedToFit) {
         add('shared-to-fit', 'info', 'Pieces share cut lines to fit more',

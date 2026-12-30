@@ -3,7 +3,7 @@
 // It answers three things a customer worries about: is it the right size, is it sharp
 // enough, and does it have the pages I chose.
 
-import { sizeText } from './catalogue.js';
+import { sizeText, productSizes } from './catalogue.js';
 
 const near = (a, b, tol) => Math.abs(a - b) <= tol;
 
@@ -20,7 +20,7 @@ export function dpiAtSize(px, w, h) {
 /**
  * product, choice: from the catalogue.  geometry: readPdfGeometry of the file.
  * imageInfo: set when the customer chose pictures instead of a PDF.
- * Returns { level: 'good' | 'check' | 'low', lines: [{ level, text }], suggest: { sides?, pages? } }
+ * Returns { level: 'good' | 'check' | 'low', lines: [{ level, text }], suggest: { size?, sides?, pages? } }
  *   good  = nothing to do      check = the shop adjusts it and shows a proof
  *   low   = the picture is too small to print sharp at this size
  */
@@ -37,6 +37,9 @@ export function checkArtwork({ product, choice, geometry, imageInfo = null }) {
   // ---- size and shape ----
   const tol = area ? Math.max(w, h) * 0.01 : 2;
   const sameSize = (near(fw, w, tol) && near(fh, h, tol)) || (near(fw, h, tol) && near(fh, w, tol));
+  // The file is exactly another size the shop sells: that is what the customer means.
+  const listed = sameSize ? null : productSizes(product).find((s) => (near(fw, s.w, 1) && near(fh, s.h, 1)) || (near(fw, s.h, 1) && near(fh, s.w, 1)));
+  if (listed) suggest.size = listed.id;
   const ratioFile = Math.max(fw, fh) / Math.min(fw, fh);
   const ratioWant = Math.max(w, h) / Math.min(w, h);
   const sameShape = Math.abs(ratioFile / ratioWant - 1) <= 0.03;
@@ -61,10 +64,17 @@ export function checkArtwork({ product, choice, geometry, imageInfo = null }) {
     if (pages >= 2 && choice.sides === 1 && offersBoth) {
       suggest.sides = 2;
       lines.push({ level: 'check', text: 'Your file has a front and a back, so we set it to print both sides.' });
+    } else if (pages === 1 && choice.sides === 2 && (product.sides || []).includes(1)) {
+      suggest.sides = 1;
+      lines.push({ level: 'check', text: 'Your file has one page, so the back stays white. Want something on the back? Choose a file with two pages, or tell us in the notes.' });
+    } else if (pages === 1 && choice.sides === 1 && offersBoth) {
+      lines.push({ level: 'good', text: 'Your file has one page, so we print one side.' });
     } else if (pages === 1 && choice.sides === 2) {
       lines.push({ level: 'check', text: 'You chose both sides but the file has one page. Tell us in the notes what goes on the back, or it stays blank.' });
+    } else if (pages > 2 && choice.designs > 1) {
+      lines.push({ level: 'good', text: `Your file has ${pages} pages for ${choice.designs} different designs. We send you a picture to approve.` });
     } else if (pages > 2) {
-      lines.push({ level: 'check', text: `Your file has ${pages} pages. We print the first ${choice.sides === 2 ? 'two (front and back)' : 'one'}. Say in the notes if you want something else.` });
+      lines.push({ level: 'check', text: `Your file has ${pages} pages. Different names or designs? Tap “More than one name or design” under How many. If not, we print the first ${choice.sides === 2 ? 'two (front and back)' : 'one'}.` });
     }
   } else if (product.kind === 'booklet') {
     suggest.pages = pages;

@@ -133,14 +133,19 @@ test('colour to the edge: always real bleed, so fewer fit', async () => {
   assert.deepEqual([wide.count, wide.wholeSheet], [2, false]);
 });
 
-test('an A3 poster fits an A3 printer, with a white border', () => {
+test('an A3 poster: cut from SRA3 with colour to the edge, white border on real A3 paper', () => {
   const p = product('posters');
-  assert.deepEqual(edgeOptions(p, { size: 'A3' }, ctx), [{ edge: 'border', count: 1 }]);
+  const a3 = pricingContext({ printers: [normalizePrinter({ measured: true, sheets: ['A3', 'A4'], defaultSheet: 'A3' }, SHEET_ORDER)] });
+  // SRA3 (the shop's paper) has room for the bleed: printed bigger, then cut to exactly A3.
+  assert.deepEqual(edgeOptions(p, { size: 'A3' }, ctx), [{ edge: 'full', count: 1 }, { edge: 'border', count: 1 }]);
+  const cut = priceProduct(p, { size: 'A3', quantity: 10 }, ctx);
+  assert.deepEqual([cut.sheets, cut.sheetId, cut.spec.cut, cut.choice.edge], [10, 'SRA3', 'guillotine', 'full']);
+  assert.deepEqual(edgeOptions(p, { size: 'A3' }, a3), [{ edge: 'border', count: 1 }]);
   // Asking for the impossible gives what can be made; a press with SRA3 paper can do both.
-  assert.equal(settleChoice(p, { size: 'A3', edge: 'full' }, ctx).edge, 'border');
-  assert.deepEqual(edgeOptions(p, { size: 'A3' }, shops['SRA3 press']).map((e) => e.edge), ['border', 'full']);
-  assert.deepEqual(edgeOptions(p, { size: 'A4' }, ctx).map((e) => e.count), [2, 1]);
-  const q = priceProduct(p, { size: 'A3', quantity: 10 }, ctx);
+  assert.equal(settleChoice(p, { size: 'A3', edge: 'full' }, a3).edge, 'border');
+  assert.deepEqual(edgeOptions(p, { size: 'A3' }, shops['SRA3 press']).map((e) => e.edge), ['full', 'border']);
+  assert.deepEqual(edgeOptions(p, { size: 'A4' }, a3).map((e) => e.count), [1, 2]);
+  const q = priceProduct(p, { size: 'A3', quantity: 10 }, a3);
   assert.deepEqual([q.sheets, q.spec.cut, q.choice.edge], [10, 'none', 'border']);
 });
 

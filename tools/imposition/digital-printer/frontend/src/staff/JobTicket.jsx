@@ -14,7 +14,9 @@ export default function JobTicket({ order }) {
     ['Finished size', s.size],
     ['Paper', s.paper],
     ['Print', s.colour === false ? 'Black & white' : 'Colour'],
-    ['Lamination', s.laminate && s.laminate !== 'none' ? s.laminate : 'None'],
+    ['Lamination', s.laminateText || (s.laminate && s.laminate !== 'none' ? s.laminate : 'None')],
+    ['Extras', s.services && s.services.length ? s.services.join(', ') : null],
+    ['Different designs', s.designs ? `${s.designs}${s.split ? ` (${s.split.join(' + ')})` : ''}` : null],
     // A product order is PRICED on a standard layout; the operator's real layout may use more sheets.
     [s.product ? 'Priced as' : 'Sheet', s.sheet ? `${s.product && s.sheets ? `${s.sheets} × ` : ''}${s.sheet}${s.perSheet ? ` · ${s.perSheet} per sheet` : ''}` : null],
     ['Sheets to print', s.product ? null : s.sheets],

@@ -16,6 +16,7 @@ export const CARD_DEFAULTS = {
   // How the edge of the finished piece looks (see plan.js):
   //   null     : automatic, from the file
   //   'full'   : colour right to the edge. Always 3 mm bleed (made when the file has none), so fewer fit.
+  //   'touch'  : colour to the edge, pieces touching (one cut). For designs with one colour all around.
   //   'border' : a thin white border. Pieces touch each other and may use the WHOLE sheet
   //              (4 A5 on an A3), because nothing important is in the strip the printer can't reach.
   edge: null,

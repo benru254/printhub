@@ -19,7 +19,9 @@ const EDGE_CHOICES = [
   { value: 'auto', label: 'Automatic' },
   { value: 'border', label: 'White border' },
   { value: 'full', label: 'Colour to edge' },
+  { value: 'touch', label: 'Colour, touching' },
 ];
+const STRAIGHT_ONLY = ['border', 'touch'];
 
 // Edge and bleed. White border: pieces side by side, the design kept inside a thin strip of
 // white paper. Colour to the edge: always with bleed, made when the file has none.
@@ -28,11 +30,11 @@ export default function BleedCard({ plan, base, onChange, checking }) {
   const choice = base.makeBleed || 'auto';
   // A sticker cutter or a round shape cannot have a straight white border.
   const canBorder = (base.shape || 'rect') === 'rect' && base.cutter !== 'plotter';
-  const edge = base.edge === 'full' || (base.edge === 'border' && canBorder) ? base.edge : 'auto';
+  const edge = base.edge === 'full' || (STRAIGHT_ONLY.includes(base.edge) && canBorder) ? base.edge : 'auto';
   const edgePicker = (
     <>
       <div className="field-label">Edge of the design</div>
-      <Segmented options={canBorder ? EDGE_CHOICES : EDGE_CHOICES.filter((e) => e.value !== 'border')} value={edge} onChange={(v) => onChange({ edge: v === 'auto' ? null : v })} label="Edge of the design" />
+      <Segmented options={canBorder ? EDGE_CHOICES : EDGE_CHOICES.filter((e) => !STRAIGHT_ONLY.includes(e.value))} value={edge} onChange={(v) => onChange({ edge: v === 'auto' ? null : v })} label="Edge of the design" />
     </>
   );
   if (edge === 'border') {
@@ -42,6 +44,17 @@ export default function BleedCard({ plan, base, onChange, checking }) {
         <p className="hint spaced">{plan.border
           ? `At least ${fmtMm(plan.border.mm)} mm of white paper around the design${plan.border.shrunk ? `, which is printed at ${Math.round(plan.border.scale * 100)}%` : ' (it is already white there, so it keeps its real size)'}. No bleed needed.`
           : 'This size does not fit on the sheet.'}</p>
+      </div>
+    );
+  }
+
+  if (edge === 'touch') {
+    return (
+      <div className="card">
+        {edgePicker}
+        <p className={plan.edgeMixed ? 'note-warn' : 'hint spaced'}>{plan.edgeMixed
+          ? 'Careful: the edge of this design has more than one colour. If a cut is a hair off, a line of the next piece shows. “Colour to edge” leaves space between them.'
+          : 'The colour runs to the edge and the pieces touch: one cut between two, so more fit on a sheet.'}</p>
       </div>
     );
   }

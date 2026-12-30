@@ -73,9 +73,9 @@ test('files with empty pages build (they print as blank paper)', async () => {
 const cards = (sheets, sides = 1) => ({ groups: [{ label: 'Printing', sheets, sheetW: 297, sheetH: 420, sides }], cut: 'guillotine' });
 
 test('price: paper + printing + cutting, rounded up', () => {
-  // 5 A3 sheets x (25 paper + 30 print) = 275, cutting 100 + 5 x 2 = 110 -> 385 -> 390
+  // 5 A3 sheets x (30 paper + 20 print) = 250, cutting 100 -> 350
   const q = quotePrice(cards(5), { paper: 'card300' });
-  assert.equal(q.total, 390);
+  assert.equal(q.total, 350);
   assert.equal(q.lines.length, 2);
   assert.equal(q.discountPct, 0);
   assert.equal(q.example, true);
@@ -87,19 +87,19 @@ test('price: both sides and lamination cost more; black & white costs less', () 
   const lam = quotePrice(cards(10, 2), { paper: 'card300', laminate: 'matt' }).total;
   const mono = quotePrice(cards(10), { paper: 'card300', colour: false }).total;
   assert.ok(two > one && lam > two && mono < one);
-  assert.equal(lam - two, 25 * 2 * 10);
+  assert.equal(lam - two, 20 * 2 * 10);
 });
 
 test('price: quantity discount applies to paper and printing only', () => {
   const q = quotePrice(cards(100), { paper: 'card300' });
   assert.equal(q.discountPct, 10);
-  assert.equal(q.discount, 550); // 10% of 100 x 55
-  assert.equal(q.total, 5500 - 550 + 300);
+  assert.equal(q.discount, 500); // 10% of 100 x 50
+  assert.equal(q.total, 5000 - 500 + 100);
 });
 
 test('price: small jobs pay the minimum order; nothing to print costs nothing', () => {
-  const q = quotePrice(cards(1), { paper: 'bond80' });
-  assert.equal(q.total, DEFAULT_PRICE_LIST.minOrder);
+  const q = quotePrice(cards(1), { paper: 'bond80' }, { ...DEFAULT_PRICE_LIST, minOrder: 300 });
+  assert.equal(q.total, 300);
   assert.equal(q.atMinimum, true);
   assert.equal(quotePrice(cards(0), {}).total, 0);
 });

@@ -212,6 +212,7 @@ export default function OrderDetail({ id, me, shop, onBack, onOpenInTool }) {
             </li>
           ))}
         </ul>
+        {s.designs > 1 && <p className="note-warn">{s.designs} different designs in one file{s.split ? `: ${s.split.map((n, i) => `design ${i + 1} × ${n}`).join(', ')}` : ''}. Our cards tool lays out one design only: use your imposition program and add the result with “Add print-ready PDF”.</p>}
         {canOpen && (
           <button type="button" className="primary spaced-top" disabled={!!busy} onClick={() => act('open', async () => onOpenInTool(order, await fetchFile(design), design.name))}>
             {busy === 'open' ? 'Opening…' : `Open in ${ORDER_TOOLS[toolId]}: lay out, save, send proof`}

@@ -1,11 +1,10 @@
 import { useEffect, useState } from 'react';
-import { quotePrice, formatMoney, fullPriceList } from '@engine';
+import { formatMoney, fullPriceList, findPaper, activeProducts } from '@engine';
 import { api } from '../lib/api.js';
 import { store } from '../lib/storage.js';
 import { loadPrinters } from '../lib/printers.js';
-
-// A worked example, so the owner sees what a change does before saving.
-const EXAMPLE = { groups: [{ label: 'Printing', sheets: 5, sheetW: 320, sheetH: 450, sides: 2 }], cut: 'guillotine' };
+import ServicesEditor from './ServicesEditor.jsx';
+import PriceTester from './PriceTester.jsx';
 
 function Price({ label, hint, value, onChange }) {
   return (
@@ -68,7 +67,11 @@ export default function ShopSettings({ onShop }) {
   const setMaterial = (i, patch) => setPl({ ...pl, largeFormat: { ...pl.largeFormat, materials: pl.largeFormat.materials.map((m, j) => (j === i ? { ...m, ...patch } : m)) } });
   const closed = shop.closedDays || [0];
   const setTier = (i, patch) => setPl({ ...pl, discounts: pl.discounts.map((t, j) => (j === i ? { ...t, ...patch } : t)) });
-  const example = quotePrice(EXAMPLE, { paper: 'card300', colour: true, laminate: 'none' }, pl);
+  const setFilm = (i, patch) => setPl({ ...pl, laminates: pl.laminates.map((l, j) => (j === i ? { ...l, ...patch } : l)) });
+  // One sheet of the usual card, colour on both sides: what each discount step makes of it.
+  const usual = findPaper(pl, { id: 'card300' });
+  const sheetPrice = Number(usual.priceA3) + 2 * Number(pl.print.colour);
+  const products = activeProducts(data.catalogue);
   const customSheets = store.get('customSheets', []);
   const printers = loadPrinters(customSheets);
 
@@ -108,14 +111,16 @@ export default function ShopSettings({ onShop }) {
       <form className="card" onSubmit={(e) => { e.preventDefault(); save({ priceList: pl }, 'Prices saved. Customers see them straight away.'); }}>
         <div className="field-label">Price list ({pl.currency})</div>
         {pl.example && <p className="note-warn">These are EXAMPLE prices. Put in your own and save — customers are being quoted from this list.</p>}
-        <p className="hint">All prices are what the customer pays, for one A3 sheet. SRA3 is charged a little more and A4 half, by size.</p>
+        <p className="hint">All prices are what the customer pays for ONE big sheet. SRA3 and A3 cost the same. An A4 sheet costs half.</p>
 
-        <div className="field-label spaced">Paper (per A3 sheet)</div>
+        <div className="field-label spaced">Paper (per SRA3 / A3 sheet)</div>
+        <p className="hint">The line under each paper is what the customer reads. Which papers a product offers, and which three show first, you choose under Products.</p>
         {pl.papers.map((p, i) => (
-          <div key={p.id + i} className="paper-row">
+          <div key={p.id + i} className="paper-row paper-block">
             <input className="num" aria-label="Paper name" value={p.name} onChange={(e) => setPaper(i, { name: e.target.value })} />
             <input className="num" aria-label="Price" type="number" inputMode="decimal" min="0" step="any" value={p.priceA3} onChange={(e) => setPaper(i, { priceA3: e.target.value })} />
             <button type="button" className="ghost-btn" aria-label={`Remove ${p.name}`} onClick={() => setPl({ ...pl, papers: pl.papers.filter((_, j) => j !== i) })}>✕</button>
+            <input className="num paper-note" aria-label={`About ${p.name}`} placeholder="What is it good for?" maxLength={80} value={p.note || ''} onChange={(e) => setPaper(i, { note: e.target.value })} />
           </div>
         ))}
         <button type="button" className="link-btn" onClick={() => setPl({ ...pl, papers: [...pl.papers, { id: `paper${Date.now() % 100000}`, name: '', gsm: 0, priceA3: 0 }] })}>+ Add a paper</button>
@@ -124,28 +129,43 @@ export default function ShopSettings({ onShop }) {
         <Price label="Colour" value={pl.print.colour} onChange={(v) => setGroup('print', 'colour', v)} />
         <Price label="Black & white" value={pl.print.mono} onChange={(v) => setGroup('print', 'mono', v)} />
 
-        <div className="field-label spaced">Finishing</div>
-        <Price label="Matt lamination" hint="per side" value={pl.laminate.matt} onChange={(v) => setGroup('laminate', 'matt', v)} />
-        <Price label="Gloss lamination" hint="per side" value={pl.laminate.gloss} onChange={(v) => setGroup('laminate', 'gloss', v)} />
-        <Price label="Cutting" hint="per job" value={pl.cutting.perJob} onChange={(v) => setGroup('cutting', 'perJob', v)} />
-        <Price label="Cutting" hint="extra per sheet" value={pl.cutting.perSheet} onChange={(v) => setGroup('cutting', 'perSheet', v)} />
+        <div className="field-label spaced">Lamination (one side of a sheet)</div>
+        <p className="hint">Both sides cost double. Tick which products offer a new kind under Products.</p>
+        {pl.laminates.map((l, i) => (
+          <div key={l.id} className="paper-row paper-block">
+            <input className="num" aria-label="Lamination name" value={l.name} onChange={(e) => setFilm(i, { name: e.target.value })} />
+            <input className="num" aria-label={`Price of ${l.name}`} type="number" inputMode="decimal" min="0" step="any" value={l.price} onChange={(e) => setFilm(i, { price: e.target.value })} />
+            <button type="button" className="ghost-btn" aria-label={`Remove ${l.name}`} onClick={() => setPl({ ...pl, laminates: pl.laminates.filter((_, j) => j !== i) })}>✕</button>
+            <input className="num paper-note" aria-label={`About ${l.name}`} placeholder="What does it look like?" maxLength={80} value={l.note || ''} onChange={(e) => setFilm(i, { note: e.target.value })} />
+          </div>
+        ))}
+        <button type="button" className="link-btn" onClick={() => setPl({ ...pl, laminates: [...pl.laminates, { id: `film${Date.now() % 1000000}`, name: '', price: 0 }] })}>+ Add a lamination</button>
+
+        <div className="field-label spaced">Your services</div>
+        <p className="hint">Anything you do on top: rounded corners, folding, creasing. The customer switches it on and sees the price.</p>
+        <ServicesEditor services={pl.services} products={products} currency={pl.currency} onChange={(services) => setPl({ ...pl, services })} />
+
+        <div className="field-label spaced">Cutting and binding</div>
+        <Price label="Cutting" hint="for each different artwork, any quantity" value={pl.cutting.perArtwork} onChange={(v) => setGroup('cutting', 'perArtwork', v)} />
+        <Price label="Cutting" hint="extra per sheet, 0 = none" value={pl.cutting.perSheet} onChange={(v) => setGroup('cutting', 'perSheet', v)} />
         <Price label="Cut around design (stickers)" hint="per sheet" value={pl.contourCut.perSheet} onChange={(v) => setGroup('contourCut', 'perSheet', v)} />
         <Price label="Stapled booklet" hint="per book" value={pl.binding.staple} onChange={(v) => setGroup('binding', 'staple', v)} />
         <Price label="Glued book" hint="per book" value={pl.binding.glue} onChange={(v) => setGroup('binding', 'glue', v)} />
         <Price label="Receipt book padding" hint="per book" value={pl.binding.pad} onChange={(v) => setGroup('binding', 'pad', v)} />
 
-        <div className="field-label spaced">Quantity discounts (on paper and printing)</div>
+        <div className="field-label spaced">Cheaper for big orders (on paper and printing)</div>
         {pl.discounts.map((t, i) => (
           <div key={i} className="paper-row">
             <label className="hint">From <input className="num" aria-label="Sheets" type="number" min="1" value={t.sheets} onChange={(e) => setTier(i, { sheets: e.target.value })} /> sheets</label>
             <label className="hint"><input className="num" aria-label="Percent off" type="number" min="0" max="90" value={t.pct} onChange={(e) => setTier(i, { pct: e.target.value })} /> % off</label>
             <button type="button" className="ghost-btn" aria-label="Remove discount" onClick={() => setPl({ ...pl, discounts: pl.discounts.filter((_, j) => j !== i) })}>✕</button>
+            <span className="hint paper-note">a {formatMoney(sheetPrice, pl.currency)} sheet ({usual.name}, both sides) becomes {formatMoney(Math.round(sheetPrice * (100 - (Number(t.pct) || 0))) / 100, pl.currency)}</span>
           </div>
         ))}
         <button type="button" className="link-btn" onClick={() => setPl({ ...pl, discounts: [...pl.discounts, { sheets: 100, pct: 5 }] })}>+ Add a discount step</button>
 
         <div className="field-label spaced">Rules</div>
-        <Price label="Smallest order" value={pl.minOrder} onChange={(v) => setPl({ ...pl, minOrder: v })} />
+        <Price label="Smallest order in money" hint="0 = none; the smallest quantity is set per product" value={pl.minOrder} onChange={(v) => setPl({ ...pl, minOrder: v })} />
         <Price label="Round prices up to the nearest" value={pl.roundTo} onChange={(v) => setPl({ ...pl, roundTo: v })} />
 
         <div className="field-label spaced">Large format (per square metre)</div>
@@ -200,9 +220,7 @@ export default function ShopSettings({ onShop }) {
           </>
         )}
 
-        <p className="price-example">
-          With these prices, <strong>100 business cards, both sides, 300 gsm</strong> (5 SRA3 sheets) cost the customer <strong>{formatMoney(example.total, pl.currency)}</strong>.
-        </p>
+        <PriceTester shop={data} priceList={pl} catalogue={data.catalogue} />
         <button type="submit" className="primary slim" disabled={busy}>{busy ? 'Saving…' : 'Save prices'}</button>
       </form>
 

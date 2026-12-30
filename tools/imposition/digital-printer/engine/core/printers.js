@@ -10,8 +10,8 @@ export const DEFAULT_PRINTER = {
   name: 'My printer',
   margins: { top: 5, right: 5, bottom: 5, left: 5 },
   measured: false,
-  sheets: ['A3', 'A4'], // a shop with SRA3 paper adds it to its own printer
-  defaultSheet: 'A3',
+  sheets: ['SRA3', 'A3', 'A4'], // SRA3 (320 × 450 mm) is the paper an A3 is cut from
+  defaultSheet: 'SRA3',
   orientation: 'portrait',
   duplex: true,
   flip: 'book',

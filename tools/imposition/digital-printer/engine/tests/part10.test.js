@@ -54,9 +54,10 @@ test('catalogue: a broken list is refused with a clear message', () => {
 test('choice: anything the product does not offer becomes its default', () => {
   const cards = product('business-cards');
   const c = cleanChoice(cards, { quantity: 'abc', size: 'A0', paper: 'gold', sides: 7, laminate: 'velvet', w: 9000, h: 1 });
-  assert.deepEqual(c, { quantity: 100, size: '90x55', w: 90, h: 55, paper: 'card300', colour: true, laminate: 'none', edge: 'full', sides: 2 });
-  // Business cards have no "own size"; stickers do.
-  assert.equal(cleanChoice(cards, { size: 'custom', w: 60, h: 60 }).size, '90x55');
+  assert.deepEqual(c, { quantity: 100, size: '85x55', w: 85, h: 55, paper: 'card300', colour: true, laminate: 'none', edge: 'full', sides: 2, touch: true });
+  // Certificates have no "own size"; business cards and stickers do.
+  assert.equal(cleanChoice(product('certificates'), { size: 'custom', w: 60, h: 60 }).size, 'A4');
+  assert.equal(cleanChoice(cards, { size: 'custom', w: 60, h: 60 }).size, 'custom');
   const st = cleanChoice(product('stickers'), { size: 'custom', w: 62.4, h: 38 });
   assert.deepEqual([st.size, st.w, st.h], ['custom', 62, 38]);
   assert.equal(cleanChoice(product('stickers'), { size: 'custom', w: 2, h: 38 }).size, '50x50'); // too small: back to the list
@@ -82,18 +83,20 @@ test('sizes read the way people say them', () => {
 
 test('business cards: the price is built from the price list', () => {
   const q = priceProduct(product('business-cards'), { quantity: 100 }, ctx);
-  // Colour to the edge: 16 per A3 = 7 sheets × (25 card + 2 × 30 colour) = 595, cutting 100 + 7 × 2 = 114 -> 709 -> 710
-  assert.deepEqual([q.route, q.ups, q.sheets, q.production, q.total, q.each], ['digital', 16, 7, 710, 710, 7.1]);
-  // White border: 21 per A3 = 5 sheets = 425 + 110 -> 540
-  assert.equal(priceProduct(product('business-cards'), { quantity: 100, edge: 'border' }, ctx).total, 540);
+  // The shop's own sum: 25 cards on an SRA3 = 4 sheets × (30 card + 2 × 20 colour) = 280, + 100 for cutting = 380
+  assert.deepEqual([q.route, q.ups, q.sheets, q.production, q.total, q.each], ['digital', 25, 4, 380, 380, 3.8]);
+  // White border: 25 fit as well.
+  assert.equal(priceProduct(product('business-cards'), { quantity: 100, edge: 'border' }, ctx).total, 380);
+  // More than one colour on the edge: space between the cards, 21 fit = 5 sheets = 350 + 100
+  assert.equal(priceProduct(product('business-cards'), { quantity: 100, touch: false }, ctx).total, 450);
   assert.equal(q.lines.length, 2);
   // One side and lamination change it.
-  assert.equal(priceProduct(product('business-cards'), { quantity: 100, sides: 1 }, ctx).total, 500); // 7 × 55 + 114 = 499
-  assert.equal(priceProduct(product('business-cards'), { quantity: 100, laminate: 'matt' }, ctx).total, 1060); // + 7 × 2 × 25
-  // A tiny job is never below the minimum order.
-  const one = priceProduct(product('posters'), { quantity: 1 }, ctx);
+  assert.equal(priceProduct(product('business-cards'), { quantity: 100, sides: 1 }, ctx).total, 300); // 4 × 50 + 100
+  assert.equal(priceProduct(product('business-cards'), { quantity: 100, laminate: 'matt' }, ctx).total, 540); // + 4 sheets × 2 sides × 20
+  // A shop with a minimum order in money: a tiny job is never below it.
+  const one = priceProduct(product('posters'), { quantity: 1 }, pricingContext({ priceList: { ...DEFAULT_PRICE_LIST, minOrder: 300 } }));
   assert.deepEqual([one.total, one.atMinimum], [300, true]);
-  assert.equal(fromPrice(product('business-cards'), ctx), 710);
+  assert.equal(fromPrice(product('business-cards'), ctx), 380);
 });
 
 test('a size too big for the shop sheets is "price on request", never a wrong price', () => {
@@ -107,11 +110,12 @@ test('price table: the shop pins a price; other options add what they cost', () 
   assert.equal(priceProduct(cards, { quantity: 500 }, ctx).total, 1500);
   assert.equal(priceProduct(cards, { quantity: 300 }, ctx).total, 1000); // half way between
   assert.equal(priceProduct(cards, { quantity: 1000 }, ctx).total, 3000); // 3 each, like the last row
-  // Matt lamination on 100 cards costs 7 sheets × 2 sides × 25 = 350 more than the table price.
+  // Matt lamination on 100 cards costs 4 sheets × 2 sides × 20 = 160 more than the table price.
   const lam = priceProduct(cards, { quantity: 100, laminate: 'matt' }, ctx);
-  assert.deepEqual([lam.total, lam.fromTable, lam.lines.length], [850, true, 2]);
-  // One side is cheaper than the table's two sides: 7 sheets × 30 less = 290, but never below the minimum order.
-  assert.equal(priceProduct(cards, { quantity: 100, sides: 1 }, ctx).total, 300);
+  assert.deepEqual([lam.total, lam.fromTable, lam.lines.length], [660, true, 2]);
+  assert.deepEqual([lam.lines[1].label, lam.lines[1].amount], ['Matt lamination', 160]); // its own line, not hidden
+  // One side is cheaper than the table's two sides: 4 sheets × 20 less.
+  assert.equal(priceProduct(cards, { quantity: 100, sides: 1 }, ctx).total, 420);
   assert.equal(tablePrice([{ qty: 100, price: 500 }], 20), 500); // below the list: the smallest price
   assert.equal(tablePrice([], 20), null);
   assert.equal(priceProduct({ ...cards, priceTable: [{ qty: '100', price: '500' }] }, { quantity: 100 }, ctx).total, 500); // typed as text
@@ -123,7 +127,7 @@ test('offset: big runs go to the press when that is cheaper, and take longer', (
   const big = priceProduct(flyers, { quantity: 5000 }, ctx);
   assert.equal(small.route, 'digital');
   assert.equal(big.route, 'offset');
-  assert.ok(big.each < small.each / 2, 'the price per flyer falls a lot');
+  assert.ok(big.each < small.each * 0.7, 'the price per flyer falls');
   assert.equal(big.days, flyers.days + ctx.priceList.offset.extraDays);
   assert.equal(big.express.offered, false); // a press run cannot be rushed
   assert.equal(small.express.offered, false); // already ready in 1 day
@@ -149,15 +153,15 @@ test('the quantity buttons show the saving per piece', () => {
 
 test('extras: design help, express and delivery are added on top, the deposit is rounded', () => {
   const inv = product('invitation-cards'); // 2 days, so express (1 day) is on offer
-  const plain = priceProduct(inv, { quantity: 100 }, ctx);
-  assert.deepEqual([plain.total, plain.days, plain.express.offered, plain.express.amount], [1530, 2, true, 460]);
+  const plain = priceProduct(inv, { quantity: 100 }, ctx); // 8 per SRA3 = 13 sheets × 50 + 100
+  assert.deepEqual([plain.total, plain.days, plain.express.offered, plain.express.amount], [750, 2, true, 230]);
   const all = priceProduct(inv, { quantity: 100 }, ctx, { artwork: 'design', speed: 'express', delivery: 'deliver' });
-  assert.deepEqual(all.extras.map((l) => [l.key, l.amount]), [['design', 500], ['express', 460], ['delivery', 200]]);
-  assert.deepEqual([all.production, all.total, all.days, all.speed], [1530, 2690, 1, 'express']);
+  assert.deepEqual(all.extras.map((l) => [l.key, l.amount]), [['design', 500], ['express', 230], ['delivery', 200]]);
+  assert.deepEqual([all.production, all.total, all.days, all.speed], [750, 1680, 1, 'express']);
   // A product can have its own design fee; delivery switched off is never charged.
-  assert.equal(priceProduct({ ...inv, designFee: 1200 }, { quantity: 100 }, ctx, { artwork: 'design' }).total, 2730);
+  assert.equal(priceProduct({ ...inv, designFee: 1200 }, { quantity: 100 }, ctx, { artwork: 'design' }).total, 1950);
   const noDelivery = pricingContext({ priceList: { ...DEFAULT_PRICE_LIST, delivery: { enabled: false, fee: 200 } } });
-  assert.equal(priceProduct(inv, { quantity: 100 }, noDelivery, { delivery: 'deliver' }).total, 1530);
+  assert.equal(priceProduct(inv, { quantity: 100 }, noDelivery, { delivery: 'deliver' }).total, 750);
   assert.equal(depositFor(1810, 50, ctx.priceList), 910);
   assert.equal(depositFor(1810, 0, ctx.priceList), 0);
   assert.equal(depositFor(300, 100, ctx.priceList), 300);
@@ -199,7 +203,7 @@ test('recipes open the right tool with the customer\'s choices', () => {
   const cards = product('business-cards');
   const c = cleanChoice(cards, { quantity: 500 });
   const r = productRecipe(cards, c, priceProduct(cards, c, ctx));
-  assert.deepEqual([r.tool, r.base.size, r.base.copies, r.product.id], ['cards', { w: 90, h: 55 }, 500, 'business-cards']);
+  assert.deepEqual([r.tool, r.base.size, r.base.copies, r.product.id], ['cards', { w: 85, h: 55 }, 500, 'business-cards']);
   const st = product('stickers');
   assert.equal(productRecipe(st, cleanChoice(st, {}), {}).base.cutter, 'plotter');
   const bn = product('banners');
@@ -331,7 +335,9 @@ test('work and turn: fronts and backs share one sheet side', async () => {
 
 test('file check: size, shape, sharpness and pages in plain words', async () => {
   const cards = product('business-cards');
-  const c = cleanChoice(cards, {});
+  const c = cleanChoice(cards, { size: '90x55' });
+  // The file has the exact shape of another size the shop sells: use that one.
+  assert.equal(checkArtwork({ product: cards, choice: cleanChoice(cards, {}), geometry: await readPdfGeometry(await pdfOf(90, 55, 2)) }).suggest.size, '90x55');
   const right = checkArtwork({ product: cards, choice: c, geometry: await readPdfGeometry(await pdfOf(90, 55, 2)) });
   assert.equal(right.level, 'good');
   // Turned the other way round is still the right size.
