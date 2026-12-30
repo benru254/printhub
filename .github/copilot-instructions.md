@@ -66,3 +66,11 @@ and pushes them on branches. Copilot does the file and terminal work on Reuben's
 - `base.edge`: `null` = automatic, `'full'` = colour to the edge (always bleed), `'border'` = white border (pieces share cut lines, design made smaller only when it needs to be).
 - Who owes what: only through `DUE_SQL`. Agreed prices: only through `agreedPrice` + `applyAgreed`.
 - `npm run reset-password` (in `server/`) is for a forgotten staff password. With the built-in database PrintHub must be stopped first.
+
+## Added in Part 12 (keep these rules)
+- The shop prints on SRA3 (320 × 450 mm) and cuts to A3. One price per big sheet: `sheetFactor` counts A3 and SRA3 as 1, A4 as 0.5. Do not scale prices by area again.
+- Cutting is charged once per different artwork (`cutting.perArtwork` × `choice.designs`), whatever the quantity.
+- `product.minQty`: fewer pieces cost the same as the smallest quantity. `choice.split` = how many of each name; `quantity` is always their sum.
+- Lamination kinds (`priceList.laminates`) and services (`priceList.services`) are lists the shop edits. Never write 'matt' or 'gloss' into code; use `findLaminate`, `laminateChoices`, `servicesFor`, `serviceLine`. A new way of charging goes into `SERVICE_UNITS` and `serviceLine`, nowhere else.
+- `base.edge = 'touch'`: colour to the edge with pieces touching. Only when `oneColourEdge` says the edge is one colour. The customer's phone checks the file and sends `choice.touch`.
+- The cards tool lays out ONE front and ONE back. Saving from it is switched off for orders with several designs, because it would print the wrong backs. Do not remove that until the tool can do it.

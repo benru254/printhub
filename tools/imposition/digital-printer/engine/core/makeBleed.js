@@ -90,3 +90,30 @@ export function edgeInk({ data, width, height, pxPerMm, depthMm = 0.8, skipX = f
   };
   return { ...ink, touches: Math.max(ink.top, ink.right, ink.bottom, ink.left) > 0.08 };
 }
+
+/**
+ * Is the edge of the finished piece ONE colour all the way around? Then pieces can touch on the
+ * sheet and share a cut. White all around counts too.
+ * data: RGBA of the finished piece. Looks at a strip of depthMm; a few odd pixels are allowed.
+ */
+export function oneColourEdge({ data, width, height, pxPerMm, depthMm = 1.5, tolerance = 16 }) {
+  const depth = Math.max(2, Math.round(depthMm * pxPerMm));
+  // From 1 pixel inside: the outermost row is often half transparent.
+  const strip = [];
+  const step = Math.max(1, Math.floor((width + height) / 900));
+  for (let y = 1; y < height - 1; y += 1) {
+    const edgeRow = y <= depth || y >= height - 1 - depth;
+    for (let x = 1; x < width - 1; x += edgeRow ? step : 1) {
+      if (!edgeRow && x > depth && x < width - 1 - depth) {
+        x = width - 2 - depth;
+        continue;
+      }
+      strip.push((y * width + x) * 4);
+    }
+  }
+  if (!strip.length) return { one: false, colour: null };
+  const median = (k) => strip.map((p) => data[p + k]).sort((a, b) => a - b)[strip.length >> 1];
+  const colour = [median(0), median(1), median(2)];
+  const odd = strip.filter((p) => Math.max(Math.abs(data[p] - colour[0]), Math.abs(data[p + 1] - colour[1]), Math.abs(data[p + 2] - colour[2])) > tolerance).length;
+  return { one: odd / strip.length <= 0.004, colour };
+}

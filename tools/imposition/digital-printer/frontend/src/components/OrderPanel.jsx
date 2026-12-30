@@ -1,13 +1,7 @@
 import { useMemo, useState } from 'react';
-import { quotePrice, formatMoney, findPaper, DEFAULT_OPTIONS } from '@engine';
+import { quotePrice, formatMoney, findPaper, fullPriceList, DEFAULT_OPTIONS } from '@engine';
 import SendOrder from './SendOrder.jsx';
 import OrderOutputs from './OrderOutputs.jsx';
-
-const LAMINATE = [
-  { value: 'none', label: 'None' },
-  { value: 'matt', label: 'Matt' },
-  { value: 'gloss', label: 'Gloss' },
-];
 
 // Paper + finish + live price, then "Send to the shop".
 // When the job was opened from an order (ctx.order), the operator instead gets
@@ -16,7 +10,9 @@ const LAMINATE = [
 //   proofPiece = the plan ({ out, sides, fits }) when the proof should show the finished, cut piece
 //   outputs = [{ kind: 'imposed', label, build: async () => ({ bytes, name }) }]
 export default function OrderPanel({ ctx, job, tool, title, quantity, recipe, summary, spec, defaultPaper, outputs = [], proofPiece, initial, disabled }) {
-  const priceList = ctx.shop.priceList;
+  const priceList = useMemo(() => fullPriceList(ctx.shop.priceList), [ctx.shop.priceList]);
+  const films = [{ value: 'none', label: 'None' }, ...priceList.laminates.map((l) => ({ value: l.id, label: l.name }))];
+  const oneSided = spec.groups.filter((g) => !g.noLaminate).every((g) => g.sides !== 2);
   const sticker = !!(spec.groups[0] && spec.groups[0].sticker);
   const fixedPaper = spec.groups.every((g) => g.gsm); // books choose paper by weight in their own card
   const [options, setOptions] = useState(() => ({ ...DEFAULT_OPTIONS, ...((initial && initial.options) || {}) }));
@@ -47,10 +43,13 @@ export default function OrderPanel({ ctx, job, tool, title, quantity, recipe, su
           <>
             <div className="field-label spaced">Lamination</div>
             <div className="chips chips-3" role="group" aria-label="Lamination">
-              {LAMINATE.map((l) => (
+              {films.map((l) => (
                 <button key={l.value} type="button" className={`chip ${options.laminate === l.value ? 'chip-on' : ''}`} onClick={() => set({ laminate: l.value })}><span>{l.label}</span></button>
               ))}
             </div>
+            {oneSided && options.laminate !== 'none' && (
+              <label className="switch-row"><span>Laminate both sides</span><input type="checkbox" className="switch" checked={options.laminateSides === 2} onChange={(e) => set({ laminateSides: e.target.checked ? 2 : 1 })} /></label>
+            )}
           </>
         )}
       </div>
@@ -88,7 +87,7 @@ export default function OrderPanel({ ctx, job, tool, title, quantity, recipe, su
             title={title}
             quantity={quantity}
             recipe={{ ...recipe, options: used }}
-            summary={{ ...summary, paper: paper ? paper.name : null, colour: options.colour !== false, laminate: sticker ? 'none' : options.laminate }}
+            summary={{ ...summary, paper: paper ? paper.name : null, colour: options.colour !== false, laminate: sticker ? 'none' : (films.find((f) => f.value === options.laminate) || films[0]).label.toLowerCase() }}
             priceSpec={spec}
             priceOptions={used}
             quote={quote}

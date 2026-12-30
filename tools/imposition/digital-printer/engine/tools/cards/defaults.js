@@ -28,7 +28,7 @@ export function cardStartState(printer, saved) {
     if (typeof saved.marks === 'boolean') base.marks = saved.marks;
     if (saved.copies > 0) base.copies = saved.copies;
     if (['auto', 'mirror', 'stretch', 'off'].includes(saved.makeBleed)) base.makeBleed = saved.makeBleed;
-    if (['full', 'border'].includes(saved.edge)) base.edge = saved.edge;
+    if (['full', 'touch', 'border'].includes(saved.edge)) base.edge = saved.edge;
     if (['rect', 'rounded', 'ellipse', 'contour'].includes(saved.shape)) base.shape = saved.shape;
     if (saved.contourOffset >= 0) base.contourOffset = saved.contourOffset;
     if (typeof saved.contourIgnoreWhite === 'boolean') base.contourIgnoreWhite = saved.contourIgnoreWhite;

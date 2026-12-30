@@ -2,6 +2,7 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   cleanChoice, priceProduct, priceLadder, pricingContext, depositFor, checkArtwork, readPdfGeometry, formatMoney,
   readyDate, findMaterial, FINISHING, edgeOptions, productEdges, EDGES,
+  laminateChoices, findLaminate, servicesFor, SERVICE_UNITS,
 } from '@engine';
 import { api, staffToken } from '../lib/api.js';
 import { loadFiles } from '../lib/loadFiles.js';
@@ -11,7 +12,9 @@ import ProductIcon from './ProductIcon.jsx';
 import QuantityPicker, { SamePriceHint } from './QuantityPicker.jsx';
 import ArtworkPicker from './ArtworkPicker.jsx';
 import OrderDone from './OrderDone.jsx';
-import { Choice, SizePicker } from './wizardParts.jsx';
+import { Choice, RowChoice, SizePicker } from './wizardParts.jsx';
+import NamesPicker from './NamesPicker.jsx';
+import { canTouch, MAX_CHECKED_PAGES } from './artEdges.js';
 
 const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`);
 const PARTS = { 1: 'Single sheets', 2: 'Duplicate (2 copies)', 3: 'Triplicate (3 copies)' };
@@ -28,7 +31,7 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
 
   const [choice, setChoice] = useState(() => cleanChoice(product, (start && start.choice) || {}));
   const [artwork, setArtwork] = useState('upload');
-  const [file, setFile] = useState(null); // { loaded, geometry, thumb, name, pages }
+  const [file, setFile] = useState(null); // { loaded, geometry, renders, thumb, name, pages }
   const [fileBusy, setFileBusy] = useState(false);
   const [fileError, setFileError] = useState('');
   const [speed, setSpeed] = useState('standard');
@@ -53,6 +56,29 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
     [product, choice, ctx]
   );
   const edge = quote.choice.edge;
+  // What one change would do to the price, for the buttons: "+ KSh 160".
+  const making = (patch) => priceProduct(product, { ...choice, ...patch }, ctx).production;
+  const now = making({});
+  const more = (patch) => {
+    const d = making(patch) - now;
+    return Math.abs(d) < 0.01 ? '' : `${d > 0 ? '+' : '−'} ${formatMoney(Math.abs(d), currency)}`;
+  };
+  const services = servicesFor(product, pl);
+  const films = laminateChoices(product, pl);
+
+  // The design decides if the pieces can touch on the sheet (one edge colour) or need space.
+  useEffect(() => {
+    if (!product.touch) return;
+    let touch = true;
+    if (file && artwork === 'upload' && file.renders.length) {
+      try {
+        touch = canTouch(file.geometry, file.renders, { w: choice.w, h: choice.h });
+      } catch {
+        touch = false; // could not look: leave space, which is always safe
+      }
+    }
+    setChoice((c) => (c.touch === touch ? c : cleanChoice(product, { ...c, touch })));
+  }, [product, file, artwork, choice.w, choice.h, choice.edge]); // eslint-disable-line react-hooks/exhaustive-deps
   const check = useMemo(
     () => (file && artwork === 'upload' ? checkArtwork({ product, choice, geometry: file.geometry, imageInfo: file.loaded.imageInfo }) : null),
     [file, artwork, product, choice]
@@ -89,20 +115,22 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
       const geometry = await readPdfGeometry(loaded.bytes);
       // A small picture of page 1, so the customer sees they picked the right file.
       let thumb = null;
+      const renders = [];
       try {
         const { openPdf } = await import('../lib/pdfRender.js');
         const pdf = await openPdf(loaded.bytes);
-        const r = await pdf.render(0, 600);
-        thumb = r.canvas.toDataURL('image/jpeg', 0.8);
+        const look = product.touch ? Math.min(geometry.pageCount, MAX_CHECKED_PAGES) : 1;
+        for (let i = 0; i < look; i++) renders.push(await pdf.render(i, 700));
+        thumb = renders[0].canvas.toDataURL('image/jpeg', 0.8);
         pdf.destroy();
       } catch {
         // no preview: the file is still fine to send
       }
-      setFile({ loaded, geometry, thumb, name: loaded.name, pages: geometry.pageCount });
+      setFile({ loaded, geometry, renders, thumb, name: loaded.name, pages: geometry.pageCount });
       setProblem(null);
       // What the file tells us: a front and a back, or how many pages the booklet has.
       const found = checkArtwork({ product, choice, geometry, imageInfo: loaded.imageInfo }).suggest;
-      if (artwork === 'upload' && (found.sides || found.pages)) set(found);
+      if (artwork === 'upload' && (found.size || found.sides || found.pages)) set(found);
     } catch (e) {
       setFileError(e.message || 'This file could not be read.');
     } finally {
@@ -157,11 +185,11 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
     return <OrderDone sent={sent} product={product} quantity={choice.quantity} artwork={artwork} delivery={delivery} shop={shop} counter={counter} onHome={onHome} />;
   }
 
-  const paperName = (id) => (pl.papers.find((p) => p.id === id) || { name: id }).name;
+  const paperOf = (id) => pl.papers.find((p) => p.id === id) || { name: id };
   const standardDay = dayText(readyDate(new Date(), quote.standardDays ?? quote.days, closed));
   const expressDay = quote.express.offered ? dayText(readyDate(new Date(), quote.express.days, closed)) : '';
   const hasOptions = product.kind !== 'area'
-    ? productEdges(product).length > 1 || product.papers.length > 1 || (product.sides || []).length > 1 || (product.colours || []).length > 1 || (product.laminate || []).length > 1 || product.kind !== 'sheet'
+    ? productEdges(product).length > 1 || product.papers.length > 1 || (product.sides || []).length > 1 || (product.colours || []).length > 1 || films.length > 1 || product.kind !== 'sheet'
     : product.materials.length > 1 || (product.finishing || []).length > 0;
 
   return (
@@ -185,6 +213,11 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
         <h2 className="step-title">How many {product.unit}?</h2>
         <QuantityPicker product={product} ladder={ladder} value={choice.quantity} onChange={(quantity) => set({ quantity })} currency={currency} />
         <SamePriceHint quote={quote} onTake={(quantity) => set({ quantity })} />
+        {product.kind === 'sheet' && product.cut === 'guillotine' && (
+          <NamesPicker split={choice.split || null} quantity={choice.quantity} start={product.minQty || product.quantities[0]} unit={product.unit}
+            note={pl.cutting.perArtwork > 0 ? `Each different design is cut on its own (${formatMoney(pl.cutting.perArtwork, currency)} each).` : ''}
+            onChange={(split, left) => (split ? set({ split, quantity: undefined }) : set({ split: undefined, designs: undefined, quantity: left }))} />
+        )}
         {quote.route === 'offset' && <p className="hint">Big runs are printed on our offset press: a much lower price each, {pl.offset.extraDays} more working days.</p>}
       </section>
 
@@ -236,7 +269,11 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
                     options={edges.map((o) => ({ value: o.edge, label: EDGES[o.edge], sub: o.total > 0 ? formatMoney(o.total, currency) : '' }))} />
                   <p className="hint">{edge === 'border'
                     ? 'A thin strip of white paper stays around the design. More fit on a sheet, so it costs less. Nothing is cut off: a full-colour design is made a little smaller.'
-                    : 'The colour runs right up to the cut edge. The printer needs spare space around each one, so fewer fit on a sheet.'}</p>
+                    : quote.choice.touch
+                      ? 'The colour runs right up to the cut edge.'
+                      : product.touch && file && choice.touch === false
+                        ? 'The colour runs right up to the cut edge. Your design has more than one colour at its edge, so we leave space around each one for a clean cut: fewer fit on a sheet.'
+                        : 'The colour runs right up to the cut edge. The printer needs spare space around each one, so fewer fit on a sheet.'}</p>
                 </>
               )}
               {edges.length === 1 && edge === 'border' && productEdges(product).includes('full') && (
@@ -245,14 +282,16 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
               {product.papers.length > 1 && (
                 <>
                   <div className="field-label spaced">Paper</div>
-                  <Choice label="Paper" columns={1} value={choice.paper} onChange={(paper) => set({ paper })} options={product.papers.map((id) => ({ value: id, label: paperName(id) }))} />
+                  <RowChoice label="Paper" value={choice.paper} onChange={(paper) => set({ paper })}
+                    options={product.papers.filter((id) => pl.papers.some((p) => p.id === id) || id === choice.paper).map((id) => ({ value: id, label: paperOf(id).name, note: paperOf(id).note, price: more({ paper: id }) }))} />
                 </>
               )}
               {(product.sides || []).length > 1 && (
                 <>
                   <div className="field-label spaced">Printed on</div>
                   <Choice label="Printed sides" columns={2} value={choice.sides} onChange={(sides) => set({ sides })}
-                    options={[{ value: 1, label: 'One side' }, { value: 2, label: 'Both sides' }].filter((o) => product.sides.includes(o.value))} />
+                    options={[{ value: 1, label: 'One side' }, { value: 2, label: 'Both sides' }].filter((o) => product.sides.includes(o.value)).map((o) => ({ ...o, sub: more({ sides: o.value }) }))} />
+                  {file && artwork === 'upload' && <p className="hint">Your file has {file.pages} {file.pages === 1 ? 'page' : 'pages'}{file.pages === 2 && choice.sides === 2 ? ': a front and a back.' : '.'}</p>}
                 </>
               )}
               {(product.colours || []).length > 1 && (
@@ -261,15 +300,41 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
                   <Choice label="Colour" columns={2} value={choice.colour} onChange={(colour) => set({ colour })} options={[{ value: true, label: 'Colour' }, { value: false, label: 'Black & white' }]} />
                 </>
               )}
-              {(product.laminate || []).length > 1 && (
+              {films.length > 1 && (
                 <>
                   <div className="field-label spaced">Lamination <small className="hint inline-hint">a thin film that protects and feels smooth</small></div>
-                  <Choice label="Lamination" value={choice.laminate} onChange={(laminate) => set({ laminate })}
-                    options={product.laminate.map((l) => ({ value: l, label: l === 'none' ? 'None' : l === 'matt' ? 'Matt' : 'Gloss' }))} />
+                  <RowChoice label="Lamination" shown={4} value={choice.laminate} onChange={(laminate) => set({ laminate })}
+                    options={films.map((l) => ({ value: l, label: l === 'none' ? 'None' : findLaminate(pl, l).name, note: l === 'none' ? '' : findLaminate(pl, l).note, price: more({ laminate: l }) }))} />
+                  {choice.laminate !== 'none' && product.kind === 'sheet' && (choice.sides === 1 ? (
+                    <div className="spaced">
+                      <Choice label="Laminated sides" columns={2} value={choice.laminateSides || 1} onChange={(laminateSides) => set({ laminateSides })}
+                        options={[{ value: 1, label: 'Printed side only', sub: more({ laminateSides: 1 }) }, { value: 2, label: 'Both sides', sub: more({ laminateSides: 2 }) }]} />
+                    </div>
+                  ) : <p className="hint">Printed on both sides, so it is laminated on both sides.</p>)}
                 </>
               )}
             </>
           )}
+        </section>
+      )}
+
+      {services.length > 0 && (
+        <section className="card">
+          <h2 className="step-title">Extras <small className="hint inline-hint">only if you want them</small></h2>
+          {services.map((s) => {
+            const on = (choice.services || []).includes(s.id);
+            const others = (choice.services || []).filter((x) => x !== s.id);
+            const line = making({ services: [...others, s.id] }) - making({ services: others });
+            return (
+              <label key={s.id} className="switch-row service-row">
+                <span className="adv-label">
+                  <span>{s.name} <strong className="service-price">+ {formatMoney(line, currency)}</strong></span>
+                  <span className="hint">{s.note ? `${s.note}. ` : ''}{s.per === 'percent' ? `${s.price}% of the price` : `${formatMoney(s.price, currency)} ${SERVICE_UNITS[s.per].short}`}</span>
+                </span>
+                <input type="checkbox" className="switch" checked={on} onChange={() => set({ services: on ? others : [...others, s.id] })} />
+              </label>
+            );
+          })}
         </section>
       )}
 
@@ -357,6 +422,7 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
             {[...quote.lines, ...quote.extras].map((l, i) => (
               <li key={i}><span>{l.label}{l.detail ? <small> · {l.detail}</small> : null}</span><span>{formatMoney(l.amount, currency)}</span></li>
             ))}
+            {quote.minQty && <li><span className="hint">Priced as {quote.minQty} {product.unit}, the smallest order</span><span /></li>}
             {quote.discount > 0 && <li className="price-less"><span>Quantity discount {quote.discountPct}%</span><span>−{formatMoney(quote.discount, currency)}</span></li>}
             {quote.atMinimum && <li><span>Smallest order</span><span>{formatMoney(quote.production, currency)}</span></li>}
           </ul>

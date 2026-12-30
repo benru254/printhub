@@ -2,10 +2,11 @@
 // The app uses it to show a live price; the server uses the SAME code to price the order,
 // so the two can never disagree. No screen code and no PDF code in here.
 //
-// How a sheet price is built (all prices are selling prices, per A3 sheet; other sheet sizes
-// are priced by their area, so SRA3 costs a little more and A4 costs half):
+// How a sheet price is built (all prices are selling prices, for ONE BIG SHEET: SRA3 and A3 cost
+// the same, because SRA3 is the paper an A3 is cut from; an A4 sheet costs half):
 //   paper + printing (per printed side) + lamination (per laminated side)
-//   + cutting + binding  - quantity discount, then never below the minimum order.
+//   + cutting (once for every different artwork) + binding  - quantity discount.
+// The shop's own services (round corners, folding...) are added on top: see serviceLine.
 //
 // The same list also holds the large-format prices (per square metre), the offset press
 // prices (plates + setup + running) and the extras (design help, express, delivery).
@@ -13,24 +14,36 @@
 
 export const A3_AREA = 297 * 420;
 
+// How many "big sheets" a sheet counts as. A3 and SRA3 = 1, A4 = 0.5, others by their area.
+export function sheetFactor(w, h) {
+  const f = (w * h) / A3_AREA;
+  return f > 0.9 && f < 1.2 ? 1 : f;
+}
+
 // EXAMPLE prices in Kenya shillings. The shop owner replaces them under Staff -> Shop.
 export const DEFAULT_PRICE_LIST = {
-  v: 2,
+  v: 3,
   currency: 'KES',
   example: true, // true until the shop saves its own prices
   papers: [
-    { id: 'bond80', name: 'Plain paper 80 gsm', gsm: 80, priceA3: 5 },
-    { id: 'ncr', name: 'Carbonless (NCR) paper', gsm: 55, priceA3: 9 },
-    { id: 'art130', name: 'Art paper 130 gsm', gsm: 130, priceA3: 12 },
-    { id: 'art170', name: 'Art paper 170 gsm', gsm: 170, priceA3: 16 },
-    { id: 'card250', name: 'Art card 250 gsm', gsm: 250, priceA3: 22 },
-    { id: 'card300', name: 'Art card 300 gsm', gsm: 300, priceA3: 25 },
-    { id: 'card350', name: 'Art card 350 gsm', gsm: 350, priceA3: 30 },
+    // note = what the customer reads under the name: what this paper is good for.
+    { id: 'bond80', name: 'Plain paper 80 gsm', gsm: 80, priceA3: 5, note: 'Normal office paper' },
+    { id: 'ncr', name: 'Carbonless (NCR) paper', gsm: 55, priceA3: 9, note: 'Writing goes through to the copy' },
+    { id: 'art130', name: 'Art paper 130 gsm', gsm: 130, priceA3: 12, note: 'Smooth and light, most used for flyers' },
+    { id: 'art170', name: 'Art paper 170 gsm', gsm: 170, priceA3: 16, note: 'Smooth and thicker, feels better' },
+    { id: 'card250', name: 'Art card 250 gsm', gsm: 250, priceA3: 25, note: 'Light and soft card' },
+    { id: 'card300', name: 'Art card 300 gsm', gsm: 300, priceA3: 30, note: 'The standard, most people take this' },
+    { id: 'card350', name: 'Art card 350 gsm', gsm: 350, priceA3: 35, note: 'Extra strong, for a very tough card' },
     { id: 'sticker', name: 'Sticker paper', gsm: 0, priceA3: 45, sticker: true },
   ],
-  print: { colour: 30, mono: 8 }, // per printed A3 side
-  laminate: { matt: 25, gloss: 25 }, // per laminated A3 side
-  cutting: { perJob: 100, perSheet: 2 }, // straight cuts on the guillotine
+  print: { colour: 20, mono: 8 }, // per printed side of a big sheet
+  // Lamination, per laminated side of a big sheet. The shop adds its own kinds.
+  laminates: [
+    { id: 'matt', name: 'Matt', price: 20, note: 'Soft, no shine. Looks classy' },
+    { id: 'gloss', name: 'Glossy', price: 20, note: 'Shiny. Colours look brighter' },
+  ],
+  // Cutting: once for every different artwork (and every size), whatever the quantity.
+  cutting: { perArtwork: 100, perSheet: 0 },
   contourCut: { perSheet: 40 }, // plotter cut around the design
   binding: { staple: 15, glue: 120, pad: 40 }, // per book: stapled booklet, glued spine, glued pad
   discounts: [
@@ -38,7 +51,12 @@ export const DEFAULT_PRICE_LIST = {
     { sheets: 200, pct: 20 },
     { sheets: 1000, pct: 30 },
   ],
-  minOrder: 300,
+  minOrder: 0, // a product has its own smallest quantity (catalogue: minQty)
+  // SERVICES the shop offers on top. per = how it is charged, see SERVICE_UNITS.
+  // products = the ids of the products that offer it; an empty list = every product.
+  services: [
+    { id: 'round-corners', name: 'Rounded corners', note: 'Soft round corners instead of sharp ones', per: 'piece', price: 1, products: ['business-cards', 'invitation-cards'] },
+  ],
   roundTo: 10,
 
   // LARGE FORMAT: priced per square metre of the finished size.
@@ -84,7 +102,18 @@ export const DEFAULT_PRICE_LIST = {
   delivery: { enabled: true, fee: 200, note: 'Within town' },
 };
 
-export const LAMINATE_CHOICES = ['none', 'matt', 'gloss'];
+// The ways a service can be charged.
+export const SERVICE_UNITS = {
+  piece: { label: 'For each piece', short: 'each' },
+  hundred: { label: 'For every 100 pieces', short: 'per 100' },
+  sheet: { label: 'For each printed sheet', short: 'per sheet' },
+  side: { label: 'For each printed side of a sheet', short: 'per sheet side' },
+  sqm: { label: 'For each square metre (large format)', short: 'per m²' },
+  artwork: { label: 'For each different artwork', short: 'per artwork' },
+  job: { label: 'Once for the whole order', short: 'per order' },
+  percent: { label: '% of the price', short: '% extra' },
+};
+
 export const DEFAULT_OPTIONS = { paper: null, colour: true, laminate: 'none' };
 
 export const num = (v, fallback = 0) => (Number.isFinite(Number(v)) && Number(v) >= 0 ? Number(v) : fallback);
@@ -107,8 +136,11 @@ export function fullPriceList(priceList) {
     ...pl,
     papers: Array.isArray(pl.papers) && pl.papers.length ? pl.papers : d.papers,
     print: group('print'),
-    laminate: group('laminate'),
-    cutting: group('cutting'),
+    laminates: Array.isArray(pl.laminates) ? pl.laminates
+      : pl.laminate ? d.laminates.map((l) => ({ ...l, price: num(pl.laminate[l.id], l.price) })) : d.laminates,
+    services: Array.isArray(pl.services) ? pl.services : d.services,
+    // Older lists charged cutting per job: that is now per artwork.
+    cutting: pl.cutting ? { perArtwork: pl.cutting.perArtwork ?? pl.cutting.perJob ?? d.cutting.perArtwork, perSheet: pl.cutting.perSheet ?? 0 } : d.cutting,
     contourCut: group('contourCut'),
     binding: group('binding'),
     discounts: Array.isArray(pl.discounts) ? pl.discounts : d.discounts,
@@ -134,22 +166,78 @@ export function findPaper(priceList, { id, gsm, sticker = false } = {}) {
   return plain[0] || papers[0];
 }
 
+export const findLaminate = (priceList, id) => (priceList.laminates || []).find((l) => l.id === id) || null;
+
+// The kinds of lamination a product offers that are still in the price list: ['none', 'matt', ...]
+export function laminateChoices(product, priceList) {
+  const offered = (product.laminate || ['none']).filter((id) => id === 'none' || findLaminate(priceList, id));
+  return offered.length ? offered : ['none'];
+}
+
+// The services a customer can add to this product.
+export function servicesFor(product, priceList) {
+  return (priceList.services || []).filter((s) => {
+    if (s.active === false || !SERVICE_UNITS[s.per]) return false;
+    if (s.products && s.products.length && !s.products.includes(product.id)) return false;
+    const large = product.kind === 'area';
+    return large ? s.per !== 'sheet' && s.per !== 'side' : s.per !== 'sqm';
+  });
+}
+
+// What one service costs on this job: { key, id, label, detail, amount }.
+// job = { pieces, sheets, sides, sqm, artworks, base }   base = the price before services
+export function serviceLine(service, job) {
+  const price = num(service.price);
+  const n = (count, one, many) => `${count.toLocaleString('en-KE')} ${count === 1 ? one : many}`;
+  const by = {
+    piece: () => [job.pieces * price, n(job.pieces, 'piece', 'pieces')],
+    hundred: () => [Math.ceil(job.pieces / 100) * price, n(job.pieces, 'piece', 'pieces')],
+    sheet: () => [num(job.sheets) * price, n(num(job.sheets), 'sheet', 'sheets')],
+    side: () => [num(job.sheets) * num(job.sides, 1) * price, n(num(job.sheets) * num(job.sides, 1), 'side', 'sides')],
+    sqm: () => [num(job.sqm) * price, `${num(job.sqm)} m²`],
+    artwork: () => [num(job.artworks, 1) * price, n(num(job.artworks, 1), 'artwork', 'artworks')],
+    job: () => [price, ''],
+    percent: () => [(num(job.base) * price) / 100, `+${price}%`],
+  }[service.per] || (() => [0, '']);
+  const [amount, detail] = by();
+  const least = num(service.min);
+  return { key: 'service', id: service.id, label: service.name, detail: amount < least ? `${detail}${detail ? ' · ' : ''}smallest charge` : detail, amount: money(Math.max(least, amount)) };
+}
+
 export function findMaterial(priceList, id) {
   const list = (priceList.largeFormat && priceList.largeFormat.materials) || [];
   return list.find((m) => m.id === id) || list[0] || null;
 }
 
+// A sheet printed on both sides is laminated on both sides (one side only would curl).
+// Printed on one side: the customer chooses one side or both.
+export const laminateSidesOf = (printedSides, wanted) => (printedSides === 2 || Number(wanted) === 2 ? 2 : 1);
+
+export function laminateLine(film, sheets, sides, area = 1) {
+  return {
+    key: 'laminate', label: `${film.name} lamination`,
+    detail: `${sheets} ${sheets === 1 ? 'sheet' : 'sheets'}${sides === 2 ? ' · both sides' : ' · one side'}`,
+    amount: money(num(film.price) * area * sides * sheets),
+  };
+}
+
+export function cuttingLine(pl, artworks, sheets) {
+  const n = Math.max(1, Math.floor(num(artworks, 1)));
+  return { key: 'cutting', label: 'Cutting', detail: n > 1 ? `${n} different artworks` : 'cut to size', amount: money(num(pl.cutting.perArtwork) * n + num(pl.cutting.perSheet) * sheets) };
+}
+
 /**
  * spec (made by each tool from its plan):
- *   { groups: [{ label, sheets, sheetW, sheetH, sides, paper?, gsm?, sticker?, noLaminate? }],   // what gets printed
+ *   { artworks?: how many different designs (each one is cut on its own),
+ *     groups: [{ label, sheets, sheetW, sheetH, sides, laminateSides?, paper?, gsm?, sticker?, noLaminate? }],   // what gets printed
  *     cut: 'guillotine' | 'contour' | 'none', books: number, binding: 'staple' | 'glue' | 'pad' | null }
  *   A group with its own `paper` (an id from the price list) or `gsm` keeps it; the others use the customer's paper.
- * options (chosen by the customer): { paper: id | null, colour: boolean, laminate: 'none' | 'matt' | 'gloss' }
+ * options (chosen by the customer): { paper: id | null, colour: boolean, laminate: 'none' | an id from the price list, laminateSides?: 1 | 2 }
  * Returns { currency, lines: [{ label, detail, amount }], subtotal, discountPct, discount, total, sheets, example }
  */
 export function quotePrice(spec, options = {}, priceList = DEFAULT_PRICE_LIST) {
   const opt = { ...DEFAULT_OPTIONS, ...options };
-  const pl = priceList || DEFAULT_PRICE_LIST;
+  const pl = fullPriceList(priceList || DEFAULT_PRICE_LIST);
   const lines = [];
   let sheets = 0;
   let printed = 0;
@@ -157,7 +245,7 @@ export function quotePrice(spec, options = {}, priceList = DEFAULT_PRICE_LIST) {
   for (const g of (spec && spec.groups) || []) {
     const n = Math.floor(num(g.sheets));
     if (!n) continue;
-    const area = (num(g.sheetW, 297) * num(g.sheetH, 420)) / A3_AREA;
+    const area = sheetFactor(num(g.sheetW, 297), num(g.sheetH, 420));
     const sides = g.sides === 2 ? 2 : 1;
     const paper = findPaper(pl, g.paper ? { id: g.paper, sticker: !!g.sticker } : g.gsm ? { gsm: g.gsm } : { id: opt.paper, sticker: !!g.sticker });
     const print = opt.colour === false ? num(pl.print && pl.print.mono) : num(pl.print && pl.print.colour);
@@ -169,10 +257,8 @@ export function quotePrice(spec, options = {}, priceList = DEFAULT_PRICE_LIST) {
       detail: `${n} ${n === 1 ? 'sheet' : 'sheets'} · ${paper ? paper.name : 'paper'} · ${opt.colour === false ? 'black & white' : 'colour'}${sides === 2 ? ' · both sides' : ''}`,
       amount: money(perSheet * n),
     });
-    if (opt.laminate !== 'none' && pl.laminate && !g.noLaminate) {
-      const lam = num(pl.laminate[opt.laminate]) * area * sides * n;
-      if (lam > 0) lines.push({ label: `${opt.laminate === 'matt' ? 'Matt' : 'Gloss'} lamination`, detail: `${n * sides} ${n * sides === 1 ? 'side' : 'sides'}`, amount: money(lam) });
-    }
+    const film = opt.laminate !== 'none' && !g.noLaminate ? findLaminate(pl, opt.laminate) : null;
+    if (film) lines.push(laminateLine(film, n, laminateSidesOf(sides, g.laminateSides || opt.laminateSides), area));
   }
 
   // Quantity discount on printing and paper only (finishing is hand work, it does not get cheaper).
@@ -181,7 +267,7 @@ export function quotePrice(spec, options = {}, priceList = DEFAULT_PRICE_LIST) {
   const discount = money((printed * discountPct) / 100);
 
   if (spec && spec.cut === 'guillotine' && sheets && pl.cutting) {
-    lines.push({ label: 'Cutting', detail: 'cut to size', amount: money(num(pl.cutting.perJob) + num(pl.cutting.perSheet) * sheets) });
+    lines.push(cuttingLine(pl, spec.artworks || opt.artworks, sheets));
   }
   if (spec && spec.cut === 'contour' && sheets && pl.contourCut) {
     lines.push({ label: 'Cut around the design', detail: `${sheets} ${sheets === 1 ? 'sheet' : 'sheets'}`, amount: money(num(pl.contourCut.perSheet) * sheets) });
@@ -219,13 +305,35 @@ export function cleanPriceList(input) {
     return money(n);
   };
   const makeId = (value, fallback) => String(value || '').trim().toLowerCase().replace(/[^a-z0-9-]/g, '').slice(0, 30) || fallback;
-  const papers = (Array.isArray(src.papers) ? src.papers : []).slice(0, 40).map((p, i) => {
+  const line = (v, max = 80) => String(v == null ? '' : v).trim().replace(/\s+/g, ' ').slice(0, max);
+  const full = fullPriceList(src);
+  const papers = (Array.isArray(src.papers) ? src.papers : []).slice(0, 80).map((p, i) => {
     const name = String((p && p.name) || '').trim().slice(0, 60);
     if (!name) throw new Error(`Paper ${i + 1}: enter a name.`);
-    return { id: makeId(p && p.id, `paper${i + 1}`), name, gsm: Math.round(num(p.gsm)), priceA3: price(p.priceA3, name), ...(p.sticker ? { sticker: true } : {}) };
+    return { id: makeId(p && p.id, `paper${i + 1}`), name, gsm: Math.round(num(p.gsm)), priceA3: price(p.priceA3, name), ...(line(p.note) ? { note: line(p.note) } : {}), ...(p.sticker ? { sticker: true } : {}) };
   });
   if (!papers.length) throw new Error('Add at least one paper.');
   if (new Set(papers.map((p) => p.id)).size !== papers.length) throw new Error('Two papers have the same id.');
+  const laminates = full.laminates.slice(0, 20).map((l, i) => {
+    const name = line(l && l.name, 40);
+    if (!name) throw new Error(`Lamination ${i + 1}: enter a name.`);
+    return { id: makeId(l.id, `film${i + 1}`), name, price: price(l.price, name), ...(line(l.note) ? { note: line(l.note) } : {}) };
+  });
+  if (laminates.some((l) => l.id === 'none') || new Set(laminates.map((l) => l.id)).size !== laminates.length) throw new Error('Two kinds of lamination have the same id.');
+  const services = full.services.slice(0, 60).map((s, i) => {
+    const name = line(s && s.name, 50);
+    if (!name) throw new Error(`Service ${i + 1}: enter a name.`);
+    if (!SERVICE_UNITS[s.per]) throw new Error(`${name}: choose how it is charged.`);
+    const amount = price(s.price, name);
+    if (s.per === 'percent' && amount > 500) throw new Error(`${name}: ${amount}% is too much.`);
+    const least = s.min === undefined || s.min === '' || s.min === null ? 0 : price(s.min, `${name}, smallest charge`);
+    return {
+      id: makeId(s.id, `service${i + 1}`), name, per: s.per, price: amount,
+      products: (Array.isArray(s.products) ? s.products : []).map((x) => line(x, 40)).filter(Boolean).slice(0, 80),
+      ...(line(s.note) ? { note: line(s.note) } : {}), ...(least > 0 ? { min: least } : {}), ...(s.active === false ? { active: false } : {}),
+    };
+  });
+  if (new Set(services.map((s) => s.id)).size !== services.length) throw new Error('Two services have the same id.');
   // A value the shop typed, else the example value.
   const pick = (group, key, what) => price(src[group] && src[group][key] !== undefined ? src[group][key] : d[group][key], what);
   const whole = (group, key, min, max) => {
@@ -250,13 +358,14 @@ export function cleanPriceList(input) {
   if (new Set(materials.map((m) => m.id)).size !== materials.length) throw new Error('Two large format materials have the same id.');
 
   return {
-    v: 2,
+    v: 3,
     currency: String(src.currency || 'KES').toUpperCase().slice(0, 3),
     example: false,
     papers,
     print: { colour: pick('print', 'colour', 'Colour printing'), mono: pick('print', 'mono', 'Black & white printing') },
-    laminate: { matt: pick('laminate', 'matt', 'Matt lamination'), gloss: pick('laminate', 'gloss', 'Gloss lamination') },
-    cutting: { perJob: pick('cutting', 'perJob', 'Cutting per job'), perSheet: pick('cutting', 'perSheet', 'Cutting per sheet') },
+    laminates,
+    services,
+    cutting: { perArtwork: price(full.cutting.perArtwork, 'Cutting'), perSheet: price(full.cutting.perSheet, 'Cutting per sheet') },
     contourCut: { perSheet: pick('contourCut', 'perSheet', 'Cut around design') },
     binding: { staple: pick('binding', 'staple', 'Stapling'), glue: pick('binding', 'glue', 'Glue binding'), pad: pick('binding', 'pad', 'Padding') },
     discounts,

@@ -10,7 +10,7 @@
 //   'pad'     numbered receipt / invoice books on carbonless paper
 //   'area'    large format, priced per square metre (banners, vinyl, canvas)
 
-import { money } from './pricing.js';
+import { money, findLaminate } from './pricing.js';
 
 export const PRODUCT_KINDS = ['sheet', 'booklet', 'pad', 'area'];
 
@@ -53,7 +53,12 @@ export const DEFAULT_CATALOGUE = {
     {
       id: 'business-cards', name: 'Business cards', group: 'cards', kind: 'sheet', icon: 'card', popular: true,
       blurb: 'Thick card, cut to size',
-      sizes: [size('90x55', '90 × 55 mm', 90, 55), size('85x55', '85 × 55 mm', 85, 55)],
+      // The first three sizes and papers are shown; the others are under "See more".
+      sizes: [
+        size('85x55', '85 × 55 mm', 85, 55), size('90x55', '90 × 55 mm', 90, 55), size('90x50', '90 × 50 mm', 90, 50),
+        size('86x54', '86 × 54 mm (bank card)', 86, 54), size('80x50', '80 × 50 mm', 80, 50), size('55x55', '55 × 55 mm (square)', 55, 55),
+      ],
+      customSize: true, minQty: 100, touch: true,
       quantities: [100, 200, 500, 1000], unit: 'cards',
       papers: ['card300', 'card350', 'card250'], sides: [2, 1], laminate: ['none', 'matt', 'gloss'],
       edges: ['full', 'border'], cut: 'guillotine', days: 1, offset: true,
@@ -64,7 +69,7 @@ export const DEFAULT_CATALOGUE = {
       sizes: [paper('A5'), paper('A6'), paper('DL'), paper('A4')],
       quantities: [50, 100, 250, 500, 1000, 5000], unit: 'flyers',
       papers: ['art130', 'art170', 'bond80'], sides: [1, 2], laminate: ['none'],
-      edges: ['border', 'full'], cut: 'guillotine', days: 1, offset: true,
+      edges: ['border', 'full'], cut: 'guillotine', customSize: true, days: 1, offset: true,
     },
     {
       id: 'posters', name: 'Posters', group: 'cards', kind: 'sheet', icon: 'poster', popular: true,
@@ -72,7 +77,7 @@ export const DEFAULT_CATALOGUE = {
       sizes: [paper('A3'), paper('A4')],
       quantities: [1, 5, 10, 25, 50, 100], unit: 'posters',
       papers: ['art170', 'card250', 'art130'], sides: [1], laminate: ['none', 'matt', 'gloss'],
-      edges: ['border', 'full'], cut: 'none', days: 1, offset: true,
+      edges: ['full', 'border'], cut: 'guillotine', customSize: true, days: 1, offset: true,
     },
     {
       id: 'invitation-cards', name: 'Invitation cards', group: 'cards', kind: 'sheet', icon: 'invite',
@@ -80,7 +85,7 @@ export const DEFAULT_CATALOGUE = {
       sizes: [paper('A6'), paper('A5'), paper('DL')],
       quantities: [20, 50, 100, 200, 500], unit: 'cards',
       papers: ['card300', 'card250', 'card350'], sides: [1, 2], laminate: ['none', 'matt', 'gloss'],
-      edges: ['full', 'border'], cut: 'guillotine', days: 2,
+      edges: ['full', 'border'], cut: 'guillotine', customSize: true, touch: true, days: 2,
     },
     {
       id: 'certificates', name: 'Certificates', group: 'cards', kind: 'sheet', icon: 'certificate',
@@ -88,7 +93,7 @@ export const DEFAULT_CATALOGUE = {
       sizes: [paper('A4')],
       quantities: [1, 10, 25, 50, 100], unit: 'certificates',
       papers: ['card250', 'card300'], sides: [1], laminate: ['none'],
-      edges: ['border'], cut: 'none', days: 1,
+      edges: ['border'], cut: 'guillotine', days: 1,
     },
     {
       id: 'letterheads', name: 'Letterheads', group: 'cards', kind: 'sheet', icon: 'letterhead',
@@ -199,6 +204,48 @@ export const productSizes = (product) => (product.kind === 'area' ? product.pres
  * choice is always complete and safe to price. The same code runs on the phone and the server.
  */
 export function cleanChoice(product, raw = {}) {
+  const c = cleanOptions(product, raw);
+  const r = raw && typeof raw === 'object' ? raw : {};
+  // Services the shop offers on top. Which ones really exist is checked against the price list (settleChoice).
+  const services = [...new Set((Array.isArray(r.services) ? r.services : []).map((x) => String(x).slice(0, 40)))].slice(0, 20);
+  if (services.length) c.services = services;
+  if (product.kind !== 'sheet') return c;
+
+  // Several designs in one order (five names on five cards): split = how many of each.
+  const split = Array.isArray(r.split) ? r.split.slice(0, MAX_DESIGNS).map((n) => whole(n, 1, 1000000, 1)) : [];
+  if (split.length > 1) {
+    const sum = split.reduce((a, n) => a + n, 0);
+    // Another total was asked for ("order again, but 1,000"): keep the shares.
+    const asked = whole(r.quantity, split.length, 1000000, sum);
+    c.split = asked === sum ? split : shareOut(split, asked);
+    c.quantity = asked;
+    c.designs = split.length;
+  } else {
+    const designs = whole(r.designs, 1, MAX_DESIGNS, 1);
+    if (designs > 1) c.designs = designs;
+  }
+  // Colour to the edge: the pieces may touch when the edge is one colour all around. The check
+  // of the file says false when it is not; until there is a file we expect that they can.
+  if (product.touch && c.edge === 'full') c.touch = r.touch !== false;
+  // Printed on one side: laminate that side or both.
+  if (c.laminate !== 'none' && c.sides === 1 && Number(r.laminateSides) === 2) c.laminateSides = 2;
+  return c;
+}
+
+export const MAX_DESIGNS = 50;
+
+// 300 as 100 + 100 + 100, asked for 1,000 -> 334 + 333 + 333.
+function shareOut(split, total) {
+  const sum = split.reduce((a, n) => a + n, 0);
+  const out = split.map((n) => Math.max(1, Math.floor((n * total) / sum)));
+  let left = total - out.reduce((a, n) => a + n, 0);
+  for (let i = 0; left !== 0; i = (i + 1) % out.length) {
+    if (left > 0) { out[i] += 1; left -= 1; } else if (out[i] > 1) { out[i] -= 1; left += 1; }
+  }
+  return out;
+}
+
+function cleanOptions(product, raw) {
   const r = raw && typeof raw === 'object' ? raw : {};
   const sizes = productSizes(product);
   const limits = product.kind === 'area' ? AREA_SIZE_LIMITS : SHEET_SIZE_LIMITS;
@@ -272,6 +319,7 @@ export function choiceText(product, choice, priceList) {
     if (m) parts.push(m.name);
     for (const f of Object.keys(choice.finish || {})) if (choice.finish[f]) parts.push(f === 'hem' ? 'hemmed' : f === 'pockets' ? 'pole pockets' : f === 'laminate' ? 'laminated' : f);
     for (const inc of product.includes || []) if (inc === 'rollupStand') parts.push('with stand');
+    for (const id of choice.services || []) parts.push(((priceList.services || []).find((x) => x.id === id) || { name: id }).name.toLowerCase());
     return parts.join(' · ');
   }
   const p = (priceList.papers || []).find((x) => x.id === choice.paper);
@@ -285,7 +333,12 @@ export function choiceText(product, choice, priceList) {
   parts.push(choice.colour ? 'colour' : 'black & white');
   if (product.kind === 'sheet' && (product.sides || []).length > 1) parts.push(choice.sides === 2 ? 'both sides' : 'one side');
   if (choice.edge && product.kind === 'sheet') parts.push(choice.edge === 'full' ? 'colour to the edge' : 'white border');
-  if (choice.laminate && choice.laminate !== 'none') parts.push(`${choice.laminate} lamination`);
+  if (choice.laminate && choice.laminate !== 'none') {
+    const film = findLaminate(priceList, choice.laminate);
+    parts.push(`${(film ? film.name : choice.laminate).toLowerCase()} lamination${choice.sides === 1 ? (choice.laminateSides === 2 ? ' on both sides' : ' on one side') : ''}`);
+  }
+  for (const id of choice.services || []) parts.push(((priceList.services || []).find((x) => x.id === id) || { name: id }).name.toLowerCase());
+  if (choice.designs > 1) parts.push(`${choice.designs} different designs${choice.split ? ` (${choice.split.join(' + ')})` : ''}`);
   return parts.join(' · ');
 }
 
@@ -296,7 +349,7 @@ export function cleanCatalogue(input) {
   if (list.length > 80) throw new Error('That is too many products (80 at most).');
   const text = (v, max) => String(v == null ? '' : v).trim().replace(/\s+/g, ' ').slice(0, max);
   const slug = (v) => text(v, 40).toLowerCase().replace(/[^a-z0-9]+/g, '-').replace(/^-|-$/g, '');
-  const ids = (v, max = 12) => (Array.isArray(v) ? v : []).map((x) => text(x, 30)).filter(Boolean).slice(0, max);
+  const ids = (v, max = 40) => (Array.isArray(v) ? v : []).map((x) => text(x, 30)).filter(Boolean).slice(0, max);
   const seen = new Set();
 
   const products = list.map((raw, i) => {
@@ -308,7 +361,7 @@ export function cleanCatalogue(input) {
     seen.add(id);
     const kind = PRODUCT_KINDS.includes(p.kind) ? p.kind : 'sheet';
     const limits = kind === 'area' ? AREA_SIZE_LIMITS : SHEET_SIZE_LIMITS;
-    const sizes = (Array.isArray(kind === 'area' ? p.presets : p.sizes) ? (kind === 'area' ? p.presets : p.sizes) : []).slice(0, 12).map((s, k) => {
+    const sizes = (Array.isArray(kind === 'area' ? p.presets : p.sizes) ? (kind === 'area' ? p.presets : p.sizes) : []).slice(0, 40).map((s, k) => {
       const w = Math.round(Number(s && s.w));
       const h = Math.round(Number(s && s.h));
       if (!(w >= limits.min && w <= limits.max && h >= limits.min && h <= limits.max)) {
@@ -337,6 +390,7 @@ export function cleanCatalogue(input) {
       quantities,
       unit: text(p.unit, 20) || 'pieces',
       days: whole(p.days, 0, 60, 2),
+      ...(whole(p.minQty, 2, 1000000, 0) ? { minQty: whole(p.minQty, 2, 1000000, 0) } : {}),
       ...(priceTable.length ? { priceTable } : {}),
       ...(Number(p.designFee) >= 0 && p.designFee !== undefined && p.designFee !== null && p.designFee !== '' ? { designFee: money(Number(p.designFee)) } : {}),
     };
@@ -355,7 +409,7 @@ export function cleanCatalogue(input) {
     if (!out.papers.length) throw new Error(`${name}: choose at least one paper.`);
     const colours = ids(p.colours).filter((c) => c === 'colour' || c === 'mono');
     if (colours.length) out.colours = colours;
-    const laminate = ids(p.laminate).filter((l) => ['none', 'matt', 'gloss'].includes(l));
+    const laminate = ids(p.laminate);
     out.laminate = laminate.length ? laminate : ['none'];
     const edges = ids(p.edges).filter((e) => EDGES[e]);
     if (edges.length && kind !== 'booklet') out.edges = edges;
@@ -366,6 +420,7 @@ export function cleanCatalogue(input) {
       if (p.sticker) out.sticker = true;
       if (['rect', 'rounded', 'ellipse', 'contour'].includes(p.shape)) out.shape = p.shape;
       if (p.offset) out.offset = true;
+      if (p.touch) out.touch = true;
     } else if (kind === 'booklet') {
       const pg = p.pages && typeof p.pages === 'object' ? p.pages : {};
       const step = whole(pg.step, 1, 16, 4);

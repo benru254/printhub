@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { textBoxOnPiece, checkTextSafety, findEdgeDetail, edgeInk } from '@engine';
+import { textBoxOnPiece, checkTextSafety, findEdgeDetail, edgeInk, oneColourEdge } from '@engine';
 import { drawPiece } from './drawPiece.js';
 
 const CHECK_PX = 1000; // longest side of the finished piece when checking
@@ -58,7 +58,8 @@ export function useSafeZone(pdf, plan, renders) {
             skipX: fit.padW > 0.5,
             skipY: fit.padH > 0.5,
           });
-          out.push({ text, regions: detail.regions, busy: detail.busy, ink });
+          const edge = oneColourEdge({ data: img.data, width: canvas.width, height: canvas.height, pxPerMm: canvas.width / fit.outW });
+          out.push({ text, regions: detail.regions, busy: detail.busy, ink, edge });
         }
         if (alive) setResult(out);
       } catch {

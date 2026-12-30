@@ -5,14 +5,15 @@
 import { toMargins, maxMargin } from '../../core/printers.js';
 
 export const MARK_LENGTH = 4; // crop mark line length (mm)
+export const SHORT_MARK = 2.5; // used when a piece only just fits (an A3 with bleed on SRA3 paper)
 export const MARK_MIN_OFFSET = 2; // gap between trim edge and the start of a mark (mm)
 
 // evenCols: keep an even number of columns (work and turn needs a left half and a right half).
-export function computeStepRepeat({ sheetW, sheetH, itemW, itemH, margins, margin, gap, bleed, marks, allowRotate, evenCols = false }) {
+export function computeStepRepeat({ sheetW, sheetH, itemW, itemH, margins, margin, gap, bleed, marks, allowRotate, evenCols = false, markLength = MARK_LENGTH }) {
   const m = toMargins(margins ?? margin ?? 0);
   const markOffset = Math.max(bleed, MARK_MIN_OFFSET);
   // Space needed around the whole grid: room for crop marks, or at least the bleed.
-  const outer = marks ? markOffset + MARK_LENGTH : bleed;
+  const outer = marks ? markOffset + markLength : bleed;
 
   const availW = sheetW - m.left - m.right - 2 * outer;
   const availH = sheetH - m.top - m.bottom - 2 * outer;
@@ -31,7 +32,7 @@ export function computeStepRepeat({ sheetW, sheetH, itemW, itemH, margins, margi
 
   const base = {
     sheetW, sheetH, margins: m, margin: maxMargin(m), gap, bleed, marks,
-    markOffset, markLength: MARK_LENGTH, outer, itemW, itemH,
+    markOffset, markLength, outer, itemW, itemH,
   };
 
   if (best.count === 0) {
@@ -98,6 +99,22 @@ export function computeBorderLayout({ sheetW, sheetH, itemW, itemH, margins, mar
     }
   }
   return best;
+}
+
+/**
+ * TOUCHING layout: colour to the edge, no space between the pieces, one cut between two.
+ * Only for designs whose edge is one colour all around, so a cut that is a hair off does not show.
+ * bleed: what the file itself has. A little of it is printed over the neighbour (same colour)
+ * and outside the outer pieces.
+ */
+export function computeTouchLayout({ sheetW, sheetH, itemW, itemH, margins, marks, allowRotate, evenCols = false, bleed = 0 }) {
+  const grid = (withMarks) => computeStepRepeat({ sheetW, sheetH, itemW, itemH, margins, gap: 0, bleed: 0, marks: withMarks, allowRotate, evenCols });
+  let best = grid(marks);
+  if (marks) {
+    const plain = grid(false);
+    if (plain.count > best.count) best = plain;
+  }
+  return best.count ? { ...best, effBleed: Math.min(1, bleed) } : best;
 }
 
 // How many items of `size` fit in `length` with `gap` between them.

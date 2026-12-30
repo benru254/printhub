@@ -76,6 +76,7 @@ export default function CardsTool({
   );
   const safety = useSafeZone(pdf, checkPlan, renders);
   const inkTouches = !!safety && safety.some((s) => s && s.ink && s.ink.touches);
+  const edgeMixed = !!safety && safety.some((s) => s && s.edge && !s.edge.one);
   const inkNear = !!safety && safety.some((s) => s && (s.text.length > 0 || s.regions.length > 0));
 
   // Cut line around the design (shape "Follow design").
@@ -87,8 +88,8 @@ export default function CardsTool({
 
   // 2) The real plan, which may make bleed when colour touches the edge.
   const plan = useMemo(
-    () => planCards({ geometry, base: safeBase, overrides, customSheets, printer, inkTouches, inkNear, contour }),
-    [geometry, safeBase, overrides, customSheets, printer, inkTouches, inkNear, contour]
+    () => planCards({ geometry, base: safeBase, overrides, customSheets, printer, inkTouches, inkNear, edgeMixed, contour }),
+    [geometry, safeBase, overrides, customSheets, printer, inkTouches, inkNear, edgeMixed, contour]
   );
   const shownSafety = insideBorder(plan, safety);
   const bleedPreview = useMemo(() => previewBleedCanvases(plan, renders), [plan, renders]);
@@ -198,7 +199,7 @@ export default function CardsTool({
             </div>
             <div className="summary-sub">
               {fmtSize(plan.out.w, plan.out.h)}
-              {plan.border ? ` · ${fmtMm(plan.border.mm)} mm white border` : settings.bleedUsed > 0 ? ` · ${fmtMm(settings.bleedUsed)} mm bleed` : ' · no bleed'}
+              {plan.border ? ` · ${fmtMm(plan.border.mm)} mm white border` : plan.edge === 'touch' ? ' · touching' : settings.bleedUsed > 0 ? ` · ${fmtMm(settings.bleedUsed)} mm bleed` : ' · no bleed'}
               {plan.resized ? ' · resized' : ''}
               {layout.rotated ? ' · turned to fit more' : ''}
               {` · ${printer.name}`}

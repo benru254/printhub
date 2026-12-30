@@ -7,7 +7,7 @@ import { computeArtFit } from '../../core/artFit.js';
 import { DEFAULT_PRINTER } from '../../core/printers.js';
 import { clampRadius } from '../../core/shapes.js';
 import { pressMarks, PRESS_STRIP } from '../../core/pressMarks.js';
-import { computeStepRepeat, computeBorderLayout } from './layout.js';
+import { computeStepRepeat, computeBorderLayout, computeTouchLayout, SHORT_MARK } from './layout.js';
 import { resolveSettings, MAX_BLEED, STANDARD_BLEED } from './settings.js';
 
 // The design made a little smaller, centred on the piece with white all around it.
@@ -23,10 +23,11 @@ function fitInsideBorder(page, out, border, mode) {
  * inkTouches: true when the design's colour reaches its edges (from the picture check).
  * It decides whether "auto" makes bleed for a file that has none.
  * inkNear: true when text or detail is so close to the edge that a white border would touch it.
+ * edgeMixed: true when the edge is NOT one colour, so touching pieces are a risk (only a note).
  * contour: for shape 'contour', the cut lines found around the design
  * ({ outlines, coverage, pieces } from contourFromPixels), or null while they are being found.
  */
-export function planCards({ geometry, base, overrides = {}, customSheets = [], printer = DEFAULT_PRINTER, inkTouches = false, inkNear = false, contour = null }) {
+export function planCards({ geometry, base, overrides = {}, customSheets = [], printer = DEFAULT_PRINTER, inkTouches = false, inkNear = false, edgeMixed = false, contour = null }) {
   const sides = geometry.pages.slice(0, 2);
   const first = sides[0];
   const twoSided = sides.length >= 2;
@@ -42,16 +43,16 @@ export function planCards({ geometry, base, overrides = {}, customSheets = [], p
   // Make bleed when the file doesn't have enough: always for mirror/stretch,
   // and on "auto" only when colour touches the edge (white edges don't need it).
   const straightPiece = (base.shape || 'rect') === 'rect' && base.cutter !== 'plotter';
-  const edge = base.edge === 'full' ? 'full' : base.edge === 'border' && straightPiece ? 'border' : null;
+  const edge = base.edge === 'full' || (base.edge === 'touch' && !straightPiece) ? 'full' : (base.edge === 'border' || base.edge === 'touch') && straightPiece ? base.edge : null;
   const needsBleed = sourceBleed < STANDARD_BLEED - 0.05;
   const choice = base.makeBleed || 'auto';
   let madeBleed = null;
-  if (edge === 'border') madeBleed = null;
+  if (edge === 'border' || edge === 'touch') madeBleed = null;
   else if (needsBleed && (choice === 'mirror' || choice === 'stretch')) madeBleed = choice;
   else if (needsBleed && edge === 'full') madeBleed = 'mirror';
   else if (needsBleed && choice === 'auto' && inkTouches) madeBleed = 'mirror';
 
-  const availBleed = edge === 'border' ? 0 : madeBleed ? MAX_BLEED : sourceBleed;
+  const availBleed = edge === 'border' || edge === 'touch' ? 0 : madeBleed ? MAX_BLEED : sourceBleed;
   const settings = resolveSettings(base, overrides, { availBleed, printer, twoSided });
 
   // Offset press options.
@@ -67,8 +68,9 @@ export function planCards({ geometry, base, overrides = {}, customSheets = [], p
   // Press marks sit in a strip along the top, so the pieces start a little lower.
   if (base.pressMarks) settings.margins = { ...settings.margins, top: printerTop + PRESS_STRIP };
 
-  const layoutWithGap = (sheet, gap) =>
+  const layoutWithGap = (sheet, gap, markLength) =>
     computeStepRepeat({
+      markLength,
       sheetW: sheet.w,
       sheetH: sheet.h,
       itemW: out.w,
@@ -90,7 +92,14 @@ export function planCards({ geometry, base, overrides = {}, customSheets = [], p
         marks: settings.marks, allowRotate: settings.allowRotate, evenCols: wantTurn,
       });
     }
-    const normal = layoutWithGap(sheet, settings.gap);
+    if (edge === 'touch') {
+      return computeTouchLayout({
+        sheetW: sheet.w, sheetH: sheet.h, itemW: out.w, itemH: out.h, margins: settings.margins,
+        marks: settings.marks, allowRotate: settings.allowRotate, evenCols: wantTurn, bleed: sourceBleed,
+      });
+    }
+    let normal = layoutWithGap(sheet, settings.gap);
+    if (!normal.count && settings.marks) normal = layoutWithGap(sheet, settings.gap, SHORT_MARK); // only just fits
     // Shapes and sticker cutters need space between pieces, so no shared cut lines for them.
     if (!straightPiece || overrides.gap !== undefined || settings.bleedUsed > 0 || settings.gap === 0) return normal;
     const shared = layoutWithGap(sheet, 0);
@@ -122,7 +131,8 @@ export function planCards({ geometry, base, overrides = {}, customSheets = [], p
     needsBleed,
     madeBleed, // null, 'mirror' or 'stretch'
     inkTouches,
-    edge, // null, 'full' or 'border'
+    edgeMixed,
+    edge, // null, 'full', 'touch' or 'border'
     border, // { mm, wholeSheet, shrunk, scale } with a white border, else null
     settings,
     printer,

@@ -21,7 +21,8 @@ function blank(kind, pl) {
   return { ...base, sizes: [{ id: 'A5', name: 'A5', w: 148, h: 210 }], papers: [paper], sides: [1, 2], laminate: ['none'], cut: 'guillotine' };
 }
 
-// Tick boxes for "which of these does the product offer". The first ticked one is the default.
+// Tick boxes for "which of these does the product offer". The first ticked one is the default,
+// and the number shows the order customers see them in (the first three, then "See more").
 function Pick({ label, hint, options, value, onChange }) {
   const toggle = (v) => onChange(value.includes(v) ? value.filter((x) => x !== v) : [...value, v]);
   return (
@@ -30,7 +31,7 @@ function Pick({ label, hint, options, value, onChange }) {
       <div className="pe-picks">
         {options.map((o) => (
           <button key={String(o.value)} type="button" aria-pressed={value.includes(o.value)} className={`group ${value.includes(o.value) ? 'group-on' : ''}`} onClick={() => toggle(o.value)}>
-            {o.label}{value[0] === o.value && value.length > 1 ? ' ★' : ''}
+            {o.label}{value.length > 1 && value.includes(o.value) ? (value[0] === o.value ? ' ★' : ` · ${value.indexOf(o.value) + 1}`) : ''}
           </button>
         ))}
       </div>
@@ -102,7 +103,7 @@ export default function ProductsEditor({ shop }) {
 
   return (
     <div className="staff-list">
-      <p className="hint">What customers can order. Tap a product to change it. ★ marks the option a customer gets if they do not choose.</p>
+      <p className="hint">What customers can order. Tap a product to change it. ★ marks the option a customer gets if they do not choose; the numbers are the order they are shown in. To change the order, untick and tick again.</p>
       {catalogue.products.map((p) => {
         const isOpen = open === p.id;
         const sizes = p.kind === 'area' ? p.presets : p.sizes;
@@ -144,15 +145,16 @@ export default function ProductsEditor({ shop }) {
                 <Text label="Working days to make" type="number" min="0" max="60" value={p.days} onChange={(days) => change(p.id, { days })} />
                 <label className="switch-row"><span>Show first, as a popular product</span><input type="checkbox" className="switch" checked={!!p.popular} onChange={(e) => change(p.id, { popular: e.target.checked })} /></label>
 
-                <div className="field-label spaced">Sizes <small className="hint inline-hint">in mm</small></div>
+                <div className="field-label spaced">Sizes <small className="hint inline-hint">in mm · the first 3 show, the others under “See more”</small></div>
                 {sizes.map((s, i) => {
                   const setSize = (patch) => change(p.id, { [sizeKey]: sizes.map((x, j) => (j === i ? { ...x, ...patch } : x)) });
                   return (
-                    <div key={i} className="pe-size">
+                    <div key={i} className="pe-size size-line">
                       <input className="num" aria-label="Size name" placeholder={sizeText(Number(s.w) || 0, Number(s.h) || 0)} value={s.name} onChange={(e) => setSize({ name: e.target.value, id: '' })} />
                       <input className="num" aria-label="Width in mm" type="number" min="1" value={s.w} onChange={(e) => setSize({ w: e.target.value, id: '' })} />
                       <span aria-hidden>×</span>
                       <input className="num" aria-label="Height in mm" type="number" min="1" value={s.h} onChange={(e) => setSize({ h: e.target.value, id: '' })} />
+                      <button type="button" className="ghost-btn size-move" aria-label={`Move ${s.name || 'size'} up`} disabled={i === 0} onClick={() => change(p.id, { [sizeKey]: sizes.map((x, j) => (j === i - 1 ? sizes[i] : j === i ? sizes[i - 1] : x)) })}>↑</button>
                       <button type="button" className="ghost-btn" aria-label="Remove size" disabled={sizes.length === 1} onClick={() => change(p.id, { [sizeKey]: sizes.filter((_, j) => j !== i) })}>✕</button>
                     </div>
                   );
@@ -161,6 +163,8 @@ export default function ProductsEditor({ shop }) {
                 <label className="switch-row"><span>Customers may type their own size</span><input type="checkbox" className="switch" checked={!!p.customSize} onChange={(e) => change(p.id, { customSize: e.target.checked })} /></label>
 
                 <Text label="Quantity buttons" hint="separate with commas" value={p.quantityText ?? p.quantities.join(', ')} onChange={(t) => change(p.id, { quantityText: t, quantities: numbers(t) })} />
+
+                <Text label="Smallest quantity" hint="fewer cost the same as this many; empty = no smallest" type="number" min="0" value={p.minQty} onChange={(minQty) => change(p.id, { minQty })} />
 
                 {p.kind === 'area' ? (
                   <>
@@ -176,7 +180,7 @@ export default function ProductsEditor({ shop }) {
                     {productEdges(p).length > 0 && (
                       <Pick label="Edge of the design" hint="a white border fits more on a sheet and costs less" options={Object.keys(EDGES).map((e) => ({ value: e, label: EDGES[e] }))} value={productEdges(p)} onChange={(v) => v.length && change(p.id, { edges: v })} />
                     )}
-                    {p.kind !== 'pad' && <Pick label="Lamination" options={[{ value: 'none', label: 'None' }, { value: 'matt', label: 'Matt' }, { value: 'gloss', label: 'Gloss' }]} value={p.laminate || ['none']} onChange={(v) => change(p.id, { laminate: v })} />}
+                    {p.kind !== 'pad' && <Pick label="Lamination" options={[{ value: 'none', label: 'None' }, ...pl.laminates.map((l) => ({ value: l.id, label: l.name }))]} value={p.laminate || ['none']} onChange={(v) => change(p.id, { laminate: v })} />}
                     {p.kind === 'sheet' && (
                       <>
                         <Pick label="Printed sides" options={[{ value: 1, label: 'One side' }, { value: 2, label: 'Both sides' }]} value={p.sides || [1]} onChange={(v) => change(p.id, { sides: v })} />
@@ -189,6 +193,12 @@ export default function ProductsEditor({ shop }) {
                         </label>
                         <label className="switch-row"><span>Printed on sticker paper</span><input type="checkbox" className="switch" checked={!!p.sticker} onChange={(e) => change(p.id, { sticker: e.target.checked })} /></label>
                         <label className="switch-row"><span>Big quantities may go to the offset press</span><input type="checkbox" className="switch" checked={!!p.offset} onChange={(e) => change(p.id, { offset: e.target.checked })} /></label>
+                        {p.cut !== 'contour' && (
+                          <label className="switch-row">
+                            <span className="adv-label"><span>Pieces may touch on the sheet</span><span className="hint">Only when the edge of the design is one colour. More fit, one cut between two. The system checks the customer’s file.</span></span>
+                            <input type="checkbox" className="switch" checked={!!p.touch} onChange={(e) => change(p.id, { touch: e.target.checked })} />
+                          </label>
+                        )}
                       </>
                     )}
                     {p.kind === 'booklet' && (

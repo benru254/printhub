@@ -107,12 +107,30 @@ Use the phone as the customer and the computer as the shop.
 **G. New in Part 11**
 
 24. Business cards: under Options you see **Edge of the design**. "Thin white border" is cheaper because more fit on an A3. Choose each one: the price changes.
-25. Posters → A3: only a white border is possible, and the screen says why. Order one, open it from the shop: it now fits on the A3 sheet.
+25. Posters → A3 → Colour to the edge: it is printed on SRA3 with spare colour around it, then cut to exactly A3. Order one and open it from the shop to see the sheet.
 26. Business cards → Other → type 990: it never costs more than 1,000.
 27. On a **second phone** (or a private window) order with the SAME phone number but another name. Tap **My orders** there: only the new order shows, nothing from the first phone. In the shop, that order says which name the number is saved under.
 28. In the shop, open an order and change its price under Money. On the customer's phone tap **Order again**: your agreed price is used, and the screen says so. Switch off "Use this price again when they reorder" to stop that.
 29. Record a payment on an order, then set it to Cancelled: it says **Give back**. The board, the customer list and the order all show the same amount. Record the refund: it goes to 0.
 30. Forgot-password test: stop PrintHub, then in the `server` folder run `npm run reset-password`. It lists the usernames. Then run `npm run reset-password -- YOURNAME`: it prints a new password.
+
+**H. New in Part 12: your own price rules**
+
+Do this first: if you changed the printer before, open the printer button (top right, in Pro) → Edit, tick **SRA3** and make it the usual sheet. Then Shop & prices → "Publish this computer's printers to customers".
+
+31. Business cards, 85 × 55, 100, both sides: **KSh 380** (4 sheets × 70 + 100 for cutting). Matt: 540. Matt and rounded corners: 640.
+32. Other → type 20: still 380, and it says 100 is the smallest order.
+33. One side + Matt: you can choose "Printed side only" or "Both sides". With both sides printed there is no choice.
+34. "See more sizes" shows the other sizes. "My own size" takes mm, cm or inches.
+35. Choose a file with one page: it switches to One side by itself. Two pages: Both sides. A 90 × 55 file switches the size to 90 × 55.
+36. Choose a design with ONE colour at its edge: 25 fit. Choose one with a stripe or photo at the edge: fewer fit, the price goes up, and it says why.
+37. "More than one name or design?": put 200, 100, 100. Cutting becomes 3 × 100.
+38. Shop & prices: change a price and look at **Test a price before you save** at the bottom. Nothing changes for customers until you tap Save prices.
+39. Add your own service, for example Creasing, KSh 50 for every 100 pieces, only for Business cards. Save, then look at Business cards as a customer.
+40. Add a lamination (for example Soft touch, 45). Then Products → Business cards → tick it under Lamination, save, and look as a customer.
+41. Products → Business cards: change the smallest quantity, move a size up with ↑, add a size.
+
+Not ready yet: for an order with several names, the shop's cards tool cannot make the sheet. Use your imposition program and add the result with "Add print-ready PDF".
 
 If anything fails, tell Claude the step number and what you saw.
 
