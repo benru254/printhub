@@ -129,8 +129,8 @@ test('offset: big runs go to the press when that is cheaper, and take longer', (
   assert.equal(big.route, 'offset');
   assert.ok(big.each < small.each * 0.7, 'the price per flyer falls');
   assert.equal(big.days, flyers.days + ctx.priceList.offset.extraDays);
-  assert.equal(big.express.offered, false); // a press run cannot be rushed
-  assert.equal(small.express.offered, false); // already ready in 1 day
+  assert.deepEqual(big.speeds, []); // a press run cannot be rushed
+  assert.deepEqual(small.speeds, []); // 125 sheets: too many for the same day, and it is ready in 1 day anyway
   // Both sides with an even number per sheet: work and turn = 4 plates instead of 8.
   const cards = offsetQuote(product('business-cards'), cleanChoice(product('business-cards'), { quantity: 5000 }), ctx.priceList);
   assert.deepEqual([cards.turn, cards.plates, cards.ups % 2], [true, 4, 0]);
@@ -152,12 +152,12 @@ test('the quantity buttons show the saving per piece', () => {
 });
 
 test('extras: design help, express and delivery are added on top, the deposit is rounded', () => {
-  const inv = product('invitation-cards'); // 2 days, so express (1 day) is on offer
+  const inv = product('invitation-cards'); // 2 days, so same day and next day are on offer
   const plain = priceProduct(inv, { quantity: 100 }, ctx); // 8 per SRA3 = 13 sheets × 50 + 100
-  assert.deepEqual([plain.total, plain.days, plain.express.offered, plain.express.amount], [750, 2, true, 230]);
-  const all = priceProduct(inv, { quantity: 100 }, ctx, { artwork: 'design', speed: 'express', delivery: 'deliver' });
-  assert.deepEqual(all.extras.map((l) => [l.key, l.amount]), [['design', 500], ['express', 230], ['delivery', 200]]);
-  assert.deepEqual([all.production, all.total, all.days, all.speed], [750, 1680, 1, 'express']);
+  assert.deepEqual([plain.total, plain.days, ...plain.speeds.map((s) => [s.id, s.amount])], [750, 2, ['same-day', 230], ['next-day', 120]]);
+  const all = priceProduct(inv, { quantity: 100 }, ctx, { artwork: 'design', speed: 'same-day', delivery: 'deliver', area: 'cbd' });
+  assert.deepEqual(all.extras.map((l) => [l.key, l.amount]), [['design', 500], ['speed', 230], ['delivery', 150]]);
+  assert.deepEqual([all.production, all.total, all.days, all.speed], [750, 1630, 0, 'same-day']);
   // A product can have its own design fee; delivery switched off is never charged.
   assert.equal(priceProduct({ ...inv, designFee: 1200 }, { quantity: 100 }, ctx, { artwork: 'design' }).total, 1950);
   const noDelivery = pricingContext({ priceList: { ...DEFAULT_PRICE_LIST, delivery: { enabled: false, fee: 200 } } });
@@ -224,10 +224,10 @@ test('price list: an old saved list still works, and the new parts are checked',
   assert.equal(full.offset.plate, DEFAULT_PRICE_LIST.offset.plate);
   // The old function still prices from it.
   assert.ok(quotePrice({ groups: [{ sheets: 10, sheetW: 297, sheetH: 420, sides: 1 }], cut: 'none' }, {}, full).total > 0);
-  const clean = cleanPriceList({ ...DEFAULT_PRICE_LIST, largeFormat: { ...DEFAULT_PRICE_LIST.largeFormat, materials: [{ name: ' Mesh ', pricePerSqm: '900', rollWidth: 3200 }] }, offset: { enabled: false, plate: 650 }, rush: { enabled: true, pct: 50, days: 0 } });
+  const clean = cleanPriceList({ ...DEFAULT_PRICE_LIST, largeFormat: { ...DEFAULT_PRICE_LIST.largeFormat, materials: [{ name: ' Mesh ', pricePerSqm: '900', rollWidth: 3200 }] }, offset: { enabled: false, plate: 650 }, speeds: undefined, rush: { enabled: true, pct: 50, days: 0 } });
   assert.deepEqual(clean.largeFormat.materials, [{ id: 'material1', name: 'Mesh', pricePerSqm: 900, rollWidth: 3200 }]);
   assert.deepEqual([clean.offset.enabled, clean.offset.plate, clean.offset.setup], [false, 650, DEFAULT_PRICE_LIST.offset.setup]);
-  assert.deepEqual(clean.rush, { enabled: true, pct: 50, days: 0 });
+  assert.deepEqual(clean.speeds, [{ id: 'express', name: 'Express', days: 0, before: '', by: '', pct: 50, fee: 0, maxSheets: 0 }]); // an old express rule
   assert.equal(clean.example, false);
   assert.throws(() => cleanPriceList({ ...DEFAULT_PRICE_LIST, largeFormat: { materials: [{ name: 'X', pricePerSqm: 5, rollWidth: 50 }] } }), /roll width/);
   assert.throws(() => cleanPriceList({ ...DEFAULT_PRICE_LIST, design: { fee: -5 } }), /Design fee/);
@@ -375,13 +375,13 @@ test('M-Pesa: the code and amount are read from a pasted message', () => {
 });
 
 test('ready dates skip the days the shop is closed', () => {
-  const sat = new Date(2026, 10, 14, 10, 0); // Saturday 14 Nov 2026
-  assert.equal(readyDate(sat, 0, [0]).getDate(), 14);
-  assert.equal(readyDate(sat, 1, [0]).getDate(), 16); // Sunday is skipped: Monday
-  assert.equal(readyDate(sat, 2, [0]).getDate(), 17);
-  assert.equal(readyDate(sat, 1, []).getDate(), 15);
-  assert.equal(readyDate(new Date(2026, 10, 15, 10, 0), 0, [0]).getDate(), 16); // ordered on a closed day
-  assert.equal(readyDate(sat, 1, [0, 6]).getDate(), 17);
+  const sat = new Date('2026-11-14T10:00:00+03:00'); // Saturday 14 Nov 2026
+  assert.equal(readyDate(sat, 0, [0]).getUTCDate(), 14);
+  assert.equal(readyDate(sat, 1, [0]).getUTCDate(), 16); // Sunday is skipped: Monday
+  assert.equal(readyDate(sat, 2, [0]).getUTCDate(), 17);
+  assert.equal(readyDate(sat, 1, []).getUTCDate(), 15);
+  assert.equal(readyDate(new Date('2026-11-15T10:00:00+03:00'), 0, [0]).getUTCDate(), 16); // ordered on a closed day
+  assert.equal(readyDate(sat, 1, [0, 6]).getUTCDate(), 17);
   assert.deepEqual(cleanClosedDays([0, 0, 9, 'x', 6]), [0, 6]);
   assert.deepEqual(cleanClosedDays([0, 1, 2, 3, 4, 5, 6]), [0]); // closed every day makes no sense
 });

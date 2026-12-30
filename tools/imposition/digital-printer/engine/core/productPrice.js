@@ -154,7 +154,7 @@ function sheetJob(product, c, ctx) {
     ups: fit.count, sheets, sheet: fit.sheet, sheetId: fit.sheetId,
     spec: {
       groups: [{ label: 'Printing', sheets, sheetW: fit.sheet.w, sheetH: fit.sheet.h, sides: c.sides, laminateSides: c.laminateSides, sticker: !!product.sticker }],
-      artworks: c.designs || 1,
+      artworks: product.cutOnce ? 1 : c.designs || 1,
       cut: uncut ? 'none' : product.cut || 'guillotine',
     },
   };
@@ -365,7 +365,7 @@ function fairCost(product, c, ctx) {
 
 /**
  * product: from the catalogue.   rawChoice: what the customer picked (cleaned here).
- * ctx: pricingContext(...)       extras: { artwork: 'upload' | 'design' | 'later', speed: 'standard' | 'express', delivery: 'collect' | 'deliver' }
+ * ctx: pricingContext(...)       extras: { artwork: 'upload' | 'design' | 'later', speed: 'standard' | id of a speed, delivery: 'collect' | 'deliver', area: id of an area | 'other' }
  * Returns the full quote. total = 0 with onRequest = true means "the shop will tell you the price".
  * minQty (when set) = fewer than the smallest quantity was asked for, so that one is charged.
  * pricedAs (when set) = the bigger quantity that costs the same: worth telling the customer.
@@ -377,7 +377,7 @@ export function priceProduct(product, rawChoice, ctx, extras = {}) {
   const smallest = Math.max(c.quantity, Math.floor(num(product.minQty)));
   const made = fairCost(product, { ...c, quantity: smallest }, ctx);
   if (!made) {
-    return { ...base, onRequest: true, lines: [], production: 0, total: 0, each: 0, route: null, days: num(product.days, 2), express: { offered: false }, extras: [] };
+    return { ...base, onRequest: true, lines: [], production: 0, total: 0, each: 0, route: null, days: num(product.days, 2), speeds: [], speed: 'standard', extras: [] };
   }
   const { discount, discountPct, fromTable = false } = made;
   const pricedAs = made.pricedAs || (smallest > c.quantity ? smallest : null);
@@ -395,21 +395,25 @@ export function priceProduct(product, rawChoice, ctx, extras = {}) {
   const atMinimum = productionTotal < minimum;
   if (atMinimum) productionTotal = minimum;
 
-  // How long it takes, and whether express is on offer.
+  // How long it takes, and the faster options this job can take. Whether it is still early enough
+  // today is a question for the clock: speedClosed() in workdays.js.
   const days = num(product.days, 2) + (made.route === 'offset' ? num(pl.offset.extraDays) : 0);
-  const rush = pl.rush || {};
-  const express = { offered: !!rush.enabled && made.route !== 'offset' && num(rush.days) < days, days: num(rush.days), pct: num(rush.pct) };
-  express.amount = express.offered ? roundUp((productionTotal * express.pct) / 100, pl) : 0;
+  const speeds = made.route === 'offset' ? [] : (pl.speeds || [])
+    .filter((s) => s.active !== false && num(s.days) < days && num(s.days) >= num(product.fastest) && !(num(s.maxSheets) > 0 && sheets > num(s.maxSheets)))
+    .map((s) => ({ id: s.id, name: s.name, days: num(s.days), before: s.before || '', by: s.by || '', amount: roundUp((productionTotal * num(s.pct)) / 100 + num(s.fee), pl) }));
 
   const extraLines = [];
   if (extras.artwork === 'design') {
     const fee = product.designFee !== undefined ? num(product.designFee) : num(pl.design && pl.design.fee);
     if (fee > 0) extraLines.push({ key: 'design', label: 'Design', detail: 'the shop makes your design', amount: money(fee) });
   }
-  const isExpress = extras.speed === 'express' && express.offered;
-  if (isExpress && express.amount > 0) extraLines.push({ key: 'express', label: 'Express', detail: `+${express.pct}%`, amount: express.amount });
+  const speed = speeds.find((s) => s.id === extras.speed) || null;
+  if (speed && speed.amount > 0) extraLines.push({ key: 'speed', label: speed.name, detail: speed.by ? `ready by ${speed.by}` : 'faster', amount: speed.amount });
+  let deliveryAsk = false;
   if (extras.delivery === 'deliver' && pl.delivery && pl.delivery.enabled) {
-    extraLines.push({ key: 'delivery', label: 'Delivery', detail: pl.delivery.note || '', amount: money(num(pl.delivery.fee)) });
+    const area = deliveryArea(pl, extras.area);
+    deliveryAsk = !area;
+    extraLines.push({ key: 'delivery', label: 'Delivery', detail: area ? area.name : 'the shop tells you the price', amount: area ? money(num(area.fee)) : 0 });
   }
   const total = roundUp(productionTotal + extraLines.reduce((a, l) => a + l.amount, 0), pl);
 
@@ -421,10 +425,12 @@ export function priceProduct(product, rawChoice, ctx, extras = {}) {
     extras: extraLines,
     total,
     each: money(productionTotal / c.quantity),
-    days: isExpress ? express.days : days,
+    days: speed ? speed.days : days,
     standardDays: days,
-    express,
-    speed: isExpress ? 'express' : 'standard',
+    speeds,
+    speed: speed ? speed.id : 'standard',
+    ...(speed ? { speedName: speed.name, before: speed.before, by: speed.by } : {}),
+    ...(deliveryAsk ? { deliveryAsk: true } : {}), // the delivery price is not in the total yet
     sheets,
     ups: made.ups || 0,
     sheetLabel: made.sheet ? made.sheet.label : null,
@@ -435,6 +441,12 @@ export function priceProduct(product, rawChoice, ctx, extras = {}) {
     ...(made.route === 'offset' ? { offset: { plates: made.plates, turn: made.turn, good: made.good } } : {}),
     ...(made.route === 'large' ? { sqm: made.sqm, eyelets: made.eyelets } : {}),
   };
+}
+
+// The area a customer chose. A shop with one area needs no choice. null = not on the list.
+export function deliveryArea(priceList, id) {
+  const areas = (priceList.delivery && priceList.delivery.areas) || [];
+  return areas.find((a) => a.id === id) || (areas.length === 1 && id !== 'other' ? areas[0] : null);
 }
 
 // The price at each of the product's usual quantities, for the quantity buttons:
@@ -488,7 +500,7 @@ export function depositFor(total, depositPct, priceList) {
 // The settings the operator's tool starts from, so the job opens the way the customer ordered it.
 export function productRecipe(product, choice, quote) {
   const c = choice;
-  const common = { v: 1, product: { id: product.id, name: product.name, choice: c }, options: { paper: c.paper || null, colour: c.colour !== false, laminate: c.laminate || 'none', ...(c.laminateSides ? { laminateSides: c.laminateSides } : {}), ...(c.designs ? { artworks: c.designs } : {}) } };
+  const common = { v: 1, product: { id: product.id, name: product.name, choice: c }, options: { paper: c.paper || null, colour: c.colour !== false, laminate: c.laminate || 'none', ...(c.laminateSides ? { laminateSides: c.laminateSides } : {}), ...(c.designs && !product.cutOnce ? { artworks: c.designs } : {}) } };
   if (product.kind === 'area') {
     return { ...common, tool: 'largeformat', base: { w: c.w, h: c.h, material: c.material, finish: c.finish || {}, copies: c.quantity } };
   }
@@ -508,7 +520,9 @@ export function productRecipe(product, choice, quote) {
     };
   }
   return {
-    ...common, tool: 'cards', base: { ...pieceBase(product, c), ...sheet, copies: c.quantity }, overrides: {},
+    ...common, tool: 'cards',
+    base: { ...pieceBase(product, c), ...sheet, copies: c.quantity, ...(c.art ? { designs: c.art.map(([front, back], i) => ({ front, back, qty: c.split ? c.split[i] : c.quantity })) } : {}) },
+    overrides: {},
     ...(quote && quote.route === 'offset' ? { route: 'offset' } : {}),
   };
 }
