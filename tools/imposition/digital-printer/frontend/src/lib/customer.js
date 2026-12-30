@@ -1,13 +1,26 @@
 // What this phone remembers about its customer: name and phone (to fill in forms),
 // a token for this phone's own account ("my orders"), and the orders sent from here with the key of their tracking link.
-// No password anywhere.
+// The PIN itself is never kept on the phone.
 import { store } from './storage.js';
 
 export const customer = {
   get: () => store.get('customer', { name: '', phone: '' }),
   set: (c) => store.set('customer', { name: String(c.name || '').trim(), phone: String(c.phone || '').trim() }),
   token: () => store.get('customerToken', null),
+  // Logged in (or a new account): the token of the account, and who it is.
+  login(token, who) {
+    store.set('customerToken', token);
+    store.set('hasPin', true);
+    if (who) customer.set(who);
+  },
+  hasPin: () => !!store.get('hasPin', false),
+  setHasPin: (v) => store.set('hasPin', !!v),
+  // Where the last delivery went, to fill in the next one: { address, areaId, place }
+  place: () => store.get('customerPlace', null),
+  setPlace: (p) => store.set('customerPlace', p),
   forget() {
+    store.set('hasPin', false);
+    store.set('customerPlace', null);
     store.set('customerToken', null);
     store.set('myOrders', []);
     store.set('customer', { name: '', phone: '' });
@@ -20,7 +33,10 @@ export const keyFor = (code) => (knownOrders().find((o) => o.code === code) || {
 // sent = what the server answered to a new order: { code, key, customerToken? }
 // (no token after repeating an order from a shared link: the key alone opens that order)
 export function rememberOrder(sent, title) {
-  if (sent.customerToken) store.set('customerToken', sent.customerToken);
+  if (sent.customerToken) {
+    store.set('customerToken', sent.customerToken);
+    store.set('hasPin', !!sent.hasPin);
+  }
   const list = knownOrders().filter((o) => o.code !== sent.code);
   store.set('myOrders', [{ code: sent.code, key: sent.key || '', title, at: new Date().toISOString() }, ...list].slice(0, 30));
 }
@@ -46,3 +62,6 @@ export function accessQuery({ key, phone }) {
   return key ? `key=${encodeURIComponent(key)}` : `phone=${encodeURIComponent(phone || '')}`;
 }
 export const accessBody = ({ key, phone }) => (key ? { key } : { phone });
+
+// The small picture of an order, for <img src>.
+export const pictureUrl = (code, key) => `/api/orders/track/${encodeURIComponent(code)}/picture?key=${encodeURIComponent(key || '')}`;

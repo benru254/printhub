@@ -32,8 +32,9 @@ export function guessPages(looks, offersBoth = true) {
   const within = (ids) => mean(ids.flatMap((i, k) => ids.slice(k + 1).map((j) => dist[i][j])));
 
   if (n === 2) {
-    // Two pages that look almost the same are two names, not a front and a back.
-    return dist[0][1] < 0.045 ? make('fronts', false) : make('one', true);
+    // Two pages are a front and a back, nearly always. When they look almost the same they can
+    // be two names, but also a plain white card with little text on it: then the customer checks.
+    return make('one', dist[0][1] >= 0.045);
   }
 
   // One page that looks different from all the others, while the others look alike: the back.

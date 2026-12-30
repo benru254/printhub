@@ -27,9 +27,9 @@ test('pages: front and back, one back for all names, pairs, names on one side', 
   assert.deepEqual(guessPages([look(front)]).art, [[0, null]]);
   const two = guessPages([look(front), look(back)]);
   assert.deepEqual([two.mode, two.sure, two.art], ['one', true, [[0, 1]]]);
-  // Two pages that look the same are two names, but the customer is asked.
-  const names = guessPages([look(front, 1), look(front, 2)]);
-  assert.deepEqual([names.mode, names.sure, names.art], ['fronts', false, [[0, null], [1, null]]]);
+  // Two pages that look the same (a plain white card) are still a front and a back, but we ask.
+  const plain = guessPages([look(front, 1), look(front, 2)]);
+  assert.deepEqual([plain.mode, plain.sure, plain.art], ['one', false, [[0, 1]]]);
   // The repeating back can be the last page, the first, or in the middle.
   for (const at of [0, 2, 5]) {
     const pages = [1, 2, 3, 4, 5].map((n) => look(front, n));

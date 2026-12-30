@@ -878,3 +878,15 @@ test('shop settings: opening hours and closed dates are cleaned; an old shop kee
   assert.deepEqual([saved.hours, saved.closedDays, saved.closedDates, saved.timezone], ['Mon–Fri 09:00–17:00', [0, 6], [{ date: '2027-03-10', name: 'Idd' }], 'Africa/Nairobi']);
   await call('PUT', '/shop', { token: admin, json: { shop } });
 });
+
+test('a price list saved by an older PrintHub comes back complete, with its own prices', async () => {
+  const { priceList } = (await call('GET', '/shop')).body;
+  const old = { ...priceList, rush: { enabled: true, pct: 45, days: 1 }, delivery: { enabled: true, fee: 333, note: 'Within town' } };
+  delete old.speeds;
+  const write = (v) => pool.query(`INSERT INTO settings (key, value) VALUES ('priceList', $1::jsonb) ON CONFLICT (key) DO UPDATE SET value = EXCLUDED.value`, [JSON.stringify(v)]);
+  await write(old);
+  const now = (await call('GET', '/shop')).body.priceList;
+  assert.deepEqual(now.speeds.map((s) => [s.name, s.pct]), [['Express', 45]]);
+  assert.deepEqual(now.delivery.areas.map((a) => [a.name, a.fee]), [['Within town', 333]]);
+  await write(priceList);
+});

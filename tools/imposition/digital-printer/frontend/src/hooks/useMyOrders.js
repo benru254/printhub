@@ -22,11 +22,16 @@ export function useMyOrders() {
     return api('/me/orders', { method: 'POST', json: { keys: known() }, customer: true })
       .then((r) => {
         rememberKeys(r.orders);
-        setData(r.orders.length ? r : null);
+        if (r.customer) customer.setHasPin(r.customer.hasPin);
+        if (r.lastPlace) customer.setPlace(r.lastPlace);
+        setData(r.orders.length || (r.customer && r.customer.hasPin) ? r : null);
         return r;
       })
       .catch((e) => {
-        if (e.status === 401) store.set('customerToken', null); // the token ran out: ask for phone + code again
+        if (e.status === 401) { // the token ran out, or the PIN was changed: log in again
+          store.set('customerToken', null);
+          customer.setHasPin(false);
+        }
         setData(null);
         return null;
       })

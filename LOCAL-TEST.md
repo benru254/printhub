@@ -130,7 +130,21 @@ Do this first: if you changed the printer before, open the printer button (top r
 40. Add a lamination (for example Soft touch, 45). Then Products → Business cards → tick it under Lamination, save, and look as a customer.
 41. Products → Business cards: change the smallest quantity, move a size up with ↑, add a size.
 
-Not ready yet: for an order with several names, the shop's cards tool cannot make the sheet. Use your imposition program and add the result with "Add print-ready PDF".
+**I. New in Part 13: the customer side**
+
+If you already saved your own prices, your old express and delivery fee are carried over. In Shop & prices look at **Faster than normal**, **Delivery** and **Opening hours** first: add "Same day" and your real areas there.
+
+42. Phone, Business cards, choose a PDF with 2 pages: you see the front and the back as they will be cut. Tap **See it on the print sheet**: front side and back side.
+43. A PDF with several names and ONE back (the back can be the first or the last page): it says which page is the back. Tap "Not right?" to choose another way, or another page as the back.
+44. A PDF with front, back, front, back: every name keeps its own back. Change the quantity of each name, or leave one out with ✕: the price follows.
+45. Send that order. In the shop open it in the cards tool: all names are laid out. **Save print-ready PDF**, and print it ONCE: every sheet you need is in it. Check on real paper that each back is behind its own front.
+46. Send the proof: it shows every name with its quantity, and the back.
+47. Under "When and where": before 11:00 on a working day "Same day" can be chosen, with its price. After 11:00 it is grey and says why.
+48. "Deliver to me": choose an area, the price is added. Choose "Another place": the order goes to the shop with **Tell the delivery price** on it. Set it under Money.
+49. In Google Maps: your place → Share → Copy. Paste it in the order. In the shop, "Open in Google Maps" opens that spot. ("Use my location" only appears after hosting: phones allow it only on a secure https address.)
+50. After sending, choose a PIN. On another phone: My orders → phone number and PIN. All orders are there with a picture.
+51. Forgotten PIN: in the shop, Customers → the customer → **They forgot the PIN**. Type the code on the phone under "I forgot my PIN".
+52. Tap the blue "ⓘ" questions (What size should I take? Do I need lamination?): tell Claude which answers should be different.
 
 If anything fails, tell Claude the step number and what you saw.
 

@@ -61,6 +61,18 @@ export function checkArtwork({ product, choice, geometry, imageInfo = null }) {
   const pages = geometry.pageCount;
   if (product.kind === 'sheet') {
     const offersBoth = (product.sides || []).includes(2);
+    if (choice.art) {
+      // The customer sees (and can change) which page is what: only say what is easy to miss.
+      const used = new Set(choice.art.flat().filter((i) => i !== null));
+      const white = choice.sides === 2 ? choice.art.filter((a) => a[1] === null).length : 0;
+      if (white) lines.push({ level: 'check', text: choice.art.length > 1 ? `${white} of your designs have no back: that side stays white.` : 'Your file has one page, so the back stays white. For something on the back, choose a file with two pages, or two pictures together.' });
+      else if (choice.art.length > 1) lines.push({ level: 'good', text: `${choice.art.length} different designs found.` });
+      else if (pages === 1 && offersBoth) lines.push({ level: 'good', text: 'Your file has one page, so we print one side.' });
+      const left = Array.from({ length: pages }, (_, i) => i).filter((i) => !used.has(i));
+      if (left.length) lines.push({ level: 'check', text: `Not printed: page ${left.slice(0, 6).map((i) => i + 1).join(', ')}${left.length > 6 ? ` and ${left.length - 6} more` : ''}.` });
+      const level = lines.some((l) => l.level === 'low') ? 'low' : lines.some((l) => l.level === 'check') ? 'check' : 'good';
+      return { level, lines, suggest };
+    }
     if (pages >= 2 && choice.sides === 1 && offersBoth) {
       suggest.sides = 2;
       lines.push({ level: 'check', text: 'Your file has a front and a back, so we set it to print both sides.' });

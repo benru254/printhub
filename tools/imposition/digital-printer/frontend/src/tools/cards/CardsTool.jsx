@@ -1,7 +1,7 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   planCards, countsBySheet, getCardWarnings, buildCardsPdf, detectProduct,
-  cardStartState, makeSavedDefault, defaultKey, fmtSize, fmtMm,
+  cardStartState, makeSavedDefault, defaultKey, fmtSize, fmtMm, runIsWhole,
 } from '@engine';
 import OrderPanel from '../../components/OrderPanel.jsx';
 import { orderStart } from '../../lib/orderRecipe.js';
@@ -21,6 +21,8 @@ import ShapeCard from './ShapeCard.jsx';
 import { useSafeZone, insideBorder } from './useSafeZone.js';
 import { useContour } from './useContour.js';
 import { previewBleedCanvases, printBleedArt } from './bleedArt.js';
+import { spotPieces, kindText } from './sheetSpots.js';
+import DesignsCard from './DesignsCard.jsx';
 
 const VIEWS = [
   { value: 'finished', label: 'Finished pieces' },
@@ -44,6 +46,8 @@ export default function CardsTool({
   const [overrides, setOverrides] = useState(start.overrides);
   const [view, setView] = useState('finished');
   const [side, setSide] = useState(0);
+  const [design, setDesign] = useState(0); // several designs in one file: the one on the screen
+  const [sheetNo, setSheetNo] = useState(0); // and which of the different sheets
   const [downloading, setDownloading] = useState(false);
   const [error, setError] = useState('');
   const [jobDismissed, setJobDismissed] = useState([]);
@@ -65,16 +69,16 @@ export default function CardsTool({
   // If the printer's sheets were edited, never use a sheet it can't take.
   const safeBase = printer.sheets.includes(base.sheet) ? base : { ...base, sheet: printer.defaultSheet };
 
-  const sideIndexes = geometry.pages.slice(0, 2).map((p) => p.index);
-  const renders = useRenders(pdf, sideIndexes, 1000);
-
   // 1) Check the edges of the finished design (safe zone + does colour touch the edge).
   //    This only depends on size and fit, so it is checked on a plan without made bleed.
   const checkPlan = useMemo(
     () => planCards({ geometry, base: safeBase, overrides, customSheets, printer }),
     [geometry, safeBase, overrides, customSheets, printer]
   );
-  const safety = useSafeZone(pdf, checkPlan, renders);
+  // Every page that gets printed, in the order of plan.art (front and back, or all designs).
+  const allPages = useMemo(() => ({ ...checkPlan, sides: checkPlan.art.map((a) => a.page), fits: checkPlan.art.map((a) => a.fit) }), [checkPlan]);
+  const renders = useRenders(pdf, allPages.sides.map((p) => p.index), Math.round(Math.min(1000, Math.max(360, 9000 / allPages.sides.length))));
+  const safety = useSafeZone(pdf, allPages, renders);
   const inkTouches = !!safety && safety.some((s) => s && s.ink && s.ink.touches);
   const edgeMixed = !!safety && safety.some((s) => s && s.edge && !s.edge.one);
   const inkNear = !!safety && safety.some((s) => s && (s.text.length > 0 || s.regions.length > 0));
@@ -88,11 +92,22 @@ export default function CardsTool({
 
   // 2) The real plan, which may make bleed when colour touches the edge.
   const plan = useMemo(
-    () => planCards({ geometry, base: safeBase, overrides, customSheets, printer, inkTouches, inkNear, edgeMixed, contour }),
-    [geometry, safeBase, overrides, customSheets, printer, inkTouches, inkNear, edgeMixed, contour]
+    () => planCards({ geometry, base: safeBase, overrides, customSheets, printer, inkTouches, inkNear, edgeMixed, contour, design }),
+    [geometry, safeBase, overrides, customSheets, printer, inkTouches, inkNear, edgeMixed, contour, design]
   );
-  const shownSafety = insideBorder(plan, safety);
+  // The design on the screen: its own pictures and its own check.
+  const shown = plan.designs ? plan.designs[Math.min(design, plan.designs.length - 1)] : null;
+  const mine = (list) => (shown && list ? [shown.front, shown.back].filter((i) => i !== null).map((i) => list[i]) : list);
+  const viewRenders = useMemo(() => mine(renders), [renders, plan]); // eslint-disable-line react-hooks/exhaustive-deps
+  const viewSafety = useMemo(() => mine(safety), [safety, plan]); // eslint-disable-line react-hooks/exhaustive-deps
+  const many = !!plan.run;
+  const trouble = (i) => i !== null && !!safety && !!safety[i] && (safety[i].text.length > 0 || safety[i].regions.length > 0);
+  const problems = many && !(plan.border && plan.border.shrunk) ? plan.designs.map((d) => trouble(d.front) || trouble(d.back)) : [];
+  const shownSafety = insideBorder(plan, viewSafety);
   const bleedPreview = useMemo(() => previewBleedCanvases(plan, renders), [plan, renders]);
+  const kinds = many ? plan.run.kinds : null;
+  const kind = kinds ? kinds[Math.min(sheetNo, kinds.length - 1)] : null;
+  const pieceAt = useMemo(() => (plan.designs ? spotPieces(plan, kind, side, renders, bleedPreview) : undefined), [plan, kind, side, renders, bleedPreview]);
   const counts = useMemo(
     () => countsBySheet(plan, printer.sheets, customSheets, safeBase.orientation),
     [plan, printer.sheets, customSheets, safeBase.orientation]
@@ -101,7 +116,7 @@ export default function CardsTool({
   const product = detectProduct(plan.out, geometry.pageCount);
   const { layout, sheet, settings, twoSided } = plan;
   const sheetName = `${sheet.label}${sheet.orientation === 'landscape' ? ' landscape' : ''}`;
-  const notes = getCardWarnings({ plan, geometry, imageInfo, safety }).filter(
+  const notes = getCardWarnings({ plan, geometry, imageInfo, safety: viewSafety }).filter(
     (n) => !tips.dismissed.includes(n.id) && !jobDismissed.includes(n.id)
   );
 
@@ -209,7 +224,7 @@ export default function CardsTool({
           <Segmented options={VIEWS} value={view} onChange={setView} label="Preview" />
 
           {view === 'finished' ? (
-            <FinishedPreview plan={plan} renders={renders} copies={settings.copies} unit={product.unit} safety={shownSafety} />
+            <FinishedPreview plan={plan} renders={viewRenders} copies={shown ? shown.qty : settings.copies} unit={product.unit} safety={shownSafety} />
           ) : (
             <>
               {twoSided && !plan.workAndTurn && (
@@ -223,7 +238,14 @@ export default function CardsTool({
                   label="Side"
                 />
               )}
-              <SheetPreview plan={plan} renders={renders} side={plan.workAndTurn ? 0 : side} bleedArt={bleedPreview} />
+              {kinds && kinds.length > 1 && (
+                <div className="sheet-stepper">
+                  <button type="button" className="ghost-btn" aria-label="Previous sheet" disabled={sheetNo <= 0} onClick={() => setSheetNo(sheetNo - 1)}>‹</button>
+                  <span>{kind.count} × {kindText(kind)}</span>
+                  <button type="button" className="ghost-btn" aria-label="Next sheet" disabled={sheetNo >= kinds.length - 1} onClick={() => setSheetNo(sheetNo + 1)}>›</button>
+                </div>
+              )}
+              <SheetPreview plan={plan} renders={renders} side={plan.workAndTurn ? 0 : side} bleedArt={plan.designs ? null : bleedPreview} pieceAt={pieceAt} />
               <div className="legend">
                 {plan.workAndTurn && <span><i className="lg lg-join" /> turn the sheet over on this line</span>}
                 <span><i className="lg lg-cut" /> cut line</span>
@@ -234,6 +256,12 @@ export default function CardsTool({
         </section>
 
         <section className="controls-col">
+          {(geometry.pageCount > 2 || (plan.designs && geometry.pageCount > 1)) && (
+            <DesignsCard pdf={pdf} pageCount={geometry.pageCount} designs={safeBase.designs || null} copies={safeBase.copies} problems={problems} at={design} onAt={(i) => { setDesign(i); setView('finished'); }}
+              wanted={ctx.order && ctx.order.summary && ctx.order.summary.split ? ctx.order.summary.split : null}
+              onChange={(designs) => { setDesign(0); setSheetNo(0); update({ designs, copies: designs.reduce((a, d) => a + d.qty, 0) }); }} />
+          )}
+
           <PrintSizeCard plan={plan} base={safeBase} onChange={update} imageInfo={imageInfo} />
 
           {ctx.pro && <BleedCard plan={plan} base={safeBase} onChange={update} checking={!safety} />}
@@ -248,13 +276,24 @@ export default function CardsTool({
               inputMode="numeric"
               min="1"
               className="num num-big"
-              value={safeBase.copies}
-              onChange={(e) => update({ copies: Math.max(1, Math.floor(Number(e.target.value)) || 1) })}
+              value={settings.copies}
+              disabled={many}
+              onChange={(e) => {
+                const copies = Math.max(1, Math.floor(Number(e.target.value)) || 1);
+                update({ copies, ...(safeBase.designs ? { designs: safeBase.designs.map((d) => ({ ...d, qty: copies })) } : {}) });
+              }}
             />
             {layout.count > 0 && (
               <div className="copies-result">
                 = <strong>{plan.sheetsNeeded} {sheet.label} {plan.sheetsNeeded === 1 ? 'sheet' : 'sheets'}</strong>
                 {twoSided ? ' (double-sided)' : ''}
+                {many && (
+                  <p className="note-warn run-note">
+                    {runIsWhole(plan)
+                      ? `Print the PDF ONE time (1 copy): all ${plan.sheetsNeeded} sheets are in it, in this order: ${kinds.map((k) => `${k.count} × ${kindText(k)}`).join(', ')}.`
+                      : `Each different sheet is in the PDF once. Print: ${kinds.map((k, i) => `${plan.twoSided ? `pages ${2 * i + 1}–${2 * i + 2}` : `page ${i + 1}`} × ${k.count}`).join(', ')}.`}
+                  </p>
+                )}
                 <span className="hint"> · {layout.count * plan.sheetsNeeded} {product.unit} printed · {layout.wastePct}% of paper unused</span>
               </div>
             )}
@@ -329,12 +368,13 @@ export default function CardsTool({
             job={job}
             tool="cards"
             title={product.label}
-            quantity={safeBase.copies}
+            quantity={settings.copies}
             recipe={{ v: 1, tool: 'cards', printer: { id: printer.id, name: printer.name }, base: safeBase, overrides }}
             summary={{ size: fmtSize(plan.out.w, plan.out.h), sheet: plan.sheet.label, perSheet: layout.count, sheets: plan.sheetsNeeded, pages: geometry.pageCount }}
             spec={{
               groups: [{ label: 'Printing', sheets: plan.sheetsNeeded, sheetW: sheet.w, sheetH: sheet.h, sides: plan.twoSided ? 2 : 1, sticker: plan.shape.cutter === 'plotter' }],
               cut: plan.shape.cutter === 'plotter' ? 'contour' : 'guillotine',
+              artworks: plan.designs ? plan.designs.length : 1,
             }}
             defaultPaper="card300"
             proofPiece={plan}

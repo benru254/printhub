@@ -147,7 +147,8 @@ export default function TrackScreen({ code: startCode = '', linkKey = '', shop }
             <div className="track-title">{order.title} · {Number(order.quantity).toLocaleString('en-KE')}</div>
             <div><span className={`status-pill status-${order.status}`}>{order.statusText}</span></div>
             {order.detail && <p className="hint">{order.detail}</p>}
-            {order.dueAt && open && <p className="hint">{order.status === 'ready' ? 'Ready now' : `Ready ${dayText(order.dueAt)}`}{order.delivery === 'deliver' ? ` · delivered to ${order.address}` : s.address ? ` · collect at ${s.address}` : ''}</p>}
+            {order.deliveryAsk && open && <p className="note-warn">Delivery to your area is not in the price yet. The shop tells you what it costs.</p>}
+            {order.dueAt && open && <p className="hint">{order.status === 'ready' ? 'Ready now' : `Ready ${dayText(order.dueAt)}`}{order.delivery === 'deliver' ? ` · delivered to ${[order.area, order.address].filter(Boolean).join(', ') || 'your place on the map'}` : s.address ? ` · collect at ${s.address}` : ''}</p>}
           </div>
 
           {order.proof && order.proof.state === 'sent' && (

@@ -143,6 +143,7 @@ export default function ProductsEditor({ shop }) {
                 </label>
                 <Text label="Counted in" hint="cards, flyers, books…" value={p.unit} maxLength={20} onChange={(unit) => change(p.id, { unit })} />
                 <Text label="Working days to make" type="number" min="0" max="60" value={p.days} onChange={(days) => change(p.id, { days })} />
+                <Text label="Fastest possible" hint="working days; empty = the same day" type="number" min="0" max="60" value={p.fastest} onChange={(fastest) => change(p.id, { fastest })} />
                 <label className="switch-row"><span>Show first, as a popular product</span><input type="checkbox" className="switch" checked={!!p.popular} onChange={(e) => change(p.id, { popular: e.target.checked })} /></label>
 
                 <div className="field-label spaced">Sizes <small className="hint inline-hint">in mm · the first 3 show, the others under “See more”</small></div>
@@ -190,6 +191,10 @@ export default function ProductsEditor({ shop }) {
                             <option value="contour">Around the design (sticker cutter)</option>
                             <option value="none">No cutting</option>
                           </select>
+                        </label>
+                        <label className="switch-row">
+                          <span className="adv-label"><span>Cutting once for the whole order</span><span className="hint">Also with many names in it, like 40 certificates. Off = cutting is paid for each different design.</span></span>
+                          <input type="checkbox" className="switch" checked={!!p.cutOnce} onChange={(e) => change(p.id, { cutOnce: e.target.checked })} />
                         </label>
                         <label className="switch-row"><span>Printed on sticker paper</span><input type="checkbox" className="switch" checked={!!p.sticker} onChange={(e) => change(p.id, { sticker: e.target.checked })} /></label>
                         <label className="switch-row"><span>Big quantities may go to the offset press</span><input type="checkbox" className="switch" checked={!!p.offset} onChange={(e) => change(p.id, { offset: e.target.checked })} /></label>

@@ -4,7 +4,7 @@
 import { all, transaction } from '../../db.js';
 import { badRequest } from '../../lib/errors.js';
 import { normalizePhone } from '../../lib/phone.js';
-import { DEFAULT_PRICE_LIST, cleanPriceList } from '../../../../tools/imposition/digital-printer/engine/core/pricing.js';
+import { cleanPriceList, fullPriceList } from '../../../../tools/imposition/digital-printer/engine/core/pricing.js';
 import { DEFAULT_CATALOGUE, cleanCatalogue } from '../../../../tools/imposition/digital-printer/engine/core/catalogue.js';
 import { cleanClosedDays, cleanWeek, cleanClosedDates, cleanTimeZone, hoursText, DEFAULT_WEEK, DEFAULT_CLOSED_DATES, DEFAULT_TZ } from '../../../../tools/imposition/digital-printer/engine/core/workdays.js';
 
@@ -36,7 +36,7 @@ const shopFrom = (s) => ({ ...DEFAULT_SHOP, ...(s.shop || {}), ...(s.shop && !s.
 
 export async function getPriceList(db) {
   const s = await readAll(db);
-  return s.priceList || DEFAULT_PRICE_LIST;
+  return fullPriceList(s.priceList);
 }
 
 // Everything pricing and ordering need, read once (db = plain helpers or a transaction).
@@ -44,7 +44,7 @@ export async function shopData(db) {
   const s = await readAll(db);
   return {
     shop: shopFrom(s),
-    priceList: s.priceList || DEFAULT_PRICE_LIST,
+    priceList: fullPriceList(s.priceList), // also brings a list saved by an older PrintHub up to date
     catalogue: s.catalogue || DEFAULT_CATALOGUE,
     printers: (s.printers && s.printers.printers) || [],
     customSheets: (s.printers && s.printers.customSheets) || [],

@@ -6,7 +6,7 @@ import { useWidth } from '../../hooks/useWidth.js';
 // Uses the SAME plan, pieceDrawing and placeOnSheet as the PDF builder, so what you see is what prints.
 // bleedArt: when bleed is made, one canvas per side (piece + made bleed).
 // Optional (used by Cut & Stack):
-//   pieceAt(index)  -> { render, page, fit } to show a different page in a spot, or null for an empty spot
+//   pieceAt(index)  -> { render, page, fit, made? } to show a different page in a spot, or null for an empty spot
 //   decorate(ctx, { slot, index, p, k, isBack }) -> draw extra things on a piece (numbers, stack labels)
 export default function SheetPreview({ plan, renders, side, bleedArt, pieceAt, decorate }) {
   const [wrap, width] = useWidth(320);
@@ -64,10 +64,14 @@ export default function SheetPreview({ plan, renders, side, bleedArt, pieceAt, d
       let pd = d;
       let pSrc = src;
       let pRender = render;
+      let pMade = made;
       if (pieceAt) {
         const own = pieceAt(index);
         if (own === null) return; // empty spot
-        if (own && !made) {
+        if (own && own.made) {
+          pMade = own.made; // its own picture with made bleed
+          pd = { halfW: plan.out.w / 2 + layout.effBleed, halfH: plan.out.h / 2 + layout.effBleed };
+        } else if (own && !made) {
           pd = pieceDrawing(own.fit, layout.effBleed, own.page);
           pRender = own.render;
           pSrc = own.render ? own.render.rectToPx(pd.srcBoxPt) : null;
@@ -77,8 +81,8 @@ export default function SheetPreview({ plan, renders, side, bleedArt, pieceAt, d
       ctx.save();
       ctx.translate(p.cx * k, p.cy * k);
       ctx.rotate(canvasAngle(p.rot));
-      if (made) {
-        ctx.drawImage(made, -d.halfW * k, -d.halfH * k, 2 * d.halfW * k, 2 * d.halfH * k);
+      if (pMade) {
+        ctx.drawImage(pMade, -pd.halfW * k, -pd.halfH * k, 2 * pd.halfW * k, 2 * pd.halfH * k);
       } else if (pSrc) {
         ctx.drawImage(pRender.canvas, pSrc.x, pSrc.y, pSrc.w, pSrc.h, -pd.halfW * k, -pd.halfH * k, 2 * pd.halfW * k, 2 * pd.halfH * k);
       } else {

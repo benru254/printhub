@@ -101,7 +101,7 @@ export default function ShopHome({ shop, onProduct, onOwnFile }) {
             <span className="product-name">{p.name}</span>
             <span className="product-blurb">{p.blurb}</span>
             <span className="product-from">{prices[p.id] > 0 ? <>from <strong>{formatMoney(prices[p.id], ctx.priceList.currency)}</strong></> : 'Ask for a price'}</span>
-            <span className="product-days">ready {dayText(readyDate(new Date(), p.days, s.closedDays))}</span>
+            <span className="product-days">ready {dayText(readyDate(new Date(), p.days, s))}</span>
           </button>
         ))}
       </div>

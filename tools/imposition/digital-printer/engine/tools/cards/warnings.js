@@ -224,17 +224,25 @@ export function getCardWarnings({ plan, geometry, imageInfo, safety }) {
   if (twoSided) {
     const turn = plan.flip === 'calendar' ? 'like a calendar (top to bottom)' : 'like a book page (left to right)';
     const edge = flipEdgeName(plan.flip, sheet.orientation);
+    const run = !!plan.run;
     if (printer.duplex) {
       add('duplex', 'info', 'Front and back',
-        `Page 1 is the front and page 2 is the back. In the print window choose double-sided, "Flip on ${edge}". The back is arranged for the sheet turning ${turn}.`, true);
+        `${run ? 'Every sheet is two pages in the PDF: its front, then its own back.' : 'Page 1 is the front and page 2 is the back.'} In the print window choose double-sided, "Flip on ${edge}". The back is arranged for the sheet turning ${turn}.`, true);
+    } else if (run) {
+      add('no-duplex', 'caution', 'Your printer prints one side at a time',
+        `Print only the odd pages (the fronts). Put the stack back in, turned ${turn}, then print only the even pages (the backs). The sheets are different, so each one must get its OWN back: do the first two sheets as a test and compare them with the preview before you print the rest.`);
     } else {
       add('no-duplex', 'caution', 'Your printer prints one side at a time',
         `Print page 1 (front) for all sheets. Put the printed stack back in, turned ${turn}, then print page 2 (back). Test with one sheet first.`);
     }
-    if (geometry.pageCount > 2) {
-      add('extra-pages', 'info', 'Only pages 1 and 2 are used',
-        `Your file has ${geometry.pageCount} pages. This tool uses page 1 as the front and page 2 as the back.`, true);
-    }
+  }
+
+  // ----- Pages of the file that are not printed -----
+  const used = new Set((plan.art || []).map((x) => x.page.index));
+  const unused = geometry.pageCount - used.size;
+  if (used.size && geometry.pageCount > 2 && unused > 0) {
+    add('extra-pages', 'caution', unused === 1 ? 'One page is not printed' : `${unused} pages are not printed`,
+      `Your file has ${geometry.pageCount} pages and ${used.size === 1 ? 'one is' : `${used.size} are`} used now. Under “Designs in this file” you choose how the pages belong together.`);
   }
 
   return list.sort((a, b) => ORDER[a.level] - ORDER[b.level]);

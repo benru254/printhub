@@ -24,7 +24,7 @@ export default function JobTicket({ order }) {
     ['Spine', s.spine ? `${s.spine} mm` : null],
     ['Numbers', s.numberFrom !== undefined ? `${s.numberFrom} to ${s.numberTo}` : null],
     ['Area', s.sqm ? `${s.sqm} m²` : null],
-    ['Hand over', order.delivery === 'deliver' ? `DELIVER to ${order.address}` : 'Customer collects'],
+    ['Hand over', order.delivery === 'deliver' ? `DELIVER to ${[order.area, order.address].filter(Boolean).join(', ')}${order.place ? ' (map in the order)' : ''}` : 'Customer collects'],
   ].filter(([, v]) => v !== undefined && v !== null && v !== '');
   return (
     <section className="ticket">
@@ -46,9 +46,9 @@ export default function JobTicket({ order }) {
           ))}
         </tbody>
       </table>
-      {(order.reorderCode || (order.quote && order.quote.speed === 'express') || order.artwork !== 'upload') && (
+      {(order.reorderCode || (order.quote && order.quote.speed && order.quote.speed !== 'standard') || order.artwork !== 'upload') && (
         <p className="ticket-flags">
-          {[order.quote && order.quote.speed === 'express' ? 'EXPRESS' : '', order.artwork === 'design' ? 'SHOP MAKES THE DESIGN' : '', order.artwork === 'later' ? 'WAIT FOR THE CUSTOMER’S DESIGN' : '', order.reorderCode ? `REPEAT OF ${order.reorderCode}` : ''].filter(Boolean).join(' · ')}
+          {[order.quote && order.quote.speed && order.quote.speed !== 'standard' ? `${(order.quote.speedName || 'Express').toUpperCase()}${order.quote.by ? ` · READY BY ${order.quote.by}` : ''}` : '', order.artwork === 'design' ? 'SHOP MAKES THE DESIGN' : '', order.artwork === 'later' ? 'WAIT FOR THE CUSTOMER’S DESIGN' : '', order.reorderCode ? `REPEAT OF ${order.reorderCode}` : ''].filter(Boolean).join(' · ')}
         </p>
       )}
       {order.notes && <p className="ticket-notes"><strong>Customer says:</strong> {order.notes}</p>}
