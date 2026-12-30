@@ -6,7 +6,7 @@ import { badRequest } from '../../lib/errors.js';
 import { normalizePhone } from '../../lib/phone.js';
 import { DEFAULT_PRICE_LIST, cleanPriceList } from '../../../../tools/imposition/digital-printer/engine/core/pricing.js';
 import { DEFAULT_CATALOGUE, cleanCatalogue } from '../../../../tools/imposition/digital-printer/engine/core/catalogue.js';
-import { cleanClosedDays } from '../../../../tools/imposition/digital-printer/engine/core/workdays.js';
+import { cleanClosedDays, cleanWeek, cleanClosedDates, cleanTimeZone, hoursText, DEFAULT_WEEK, DEFAULT_CLOSED_DATES, DEFAULT_TZ } from '../../../../tools/imposition/digital-printer/engine/core/workdays.js';
 
 export const PAY_METHODS = ['none', 'till', 'paybill', 'pochi', 'phone'];
 
@@ -17,7 +17,11 @@ const DEFAULT_SHOP = {
   address: '', // where customers collect
   hours: '', // e.g. "Mon-Sat 8am-6pm"
   pin: '', // KRA PIN, printed on receipts
-  closedDays: [0], // 0 = Sunday
+  // Opening hours for each day from Sunday, closed dates, and the time zone: see core/workdays.js.
+  week: DEFAULT_WEEK,
+  closedDates: DEFAULT_CLOSED_DATES,
+  timezone: DEFAULT_TZ,
+  closedDays: [0], // kept for shops saved before `week` existed; 0 = Sunday
   // How customers pay. method: 'till' (Buy Goods), 'paybill', 'pochi', 'phone' (Send Money) or 'none'.
   pay: { method: 'none', number: '', account: '', name: '', depositPct: 50 },
 };
@@ -28,7 +32,7 @@ async function readAll(db = { all }) {
   return Object.fromEntries(rows.map((r) => [r.key, r.value]));
 }
 
-const shopFrom = (s) => ({ ...DEFAULT_SHOP, ...(s.shop || {}), pay: { ...DEFAULT_SHOP.pay, ...((s.shop && s.shop.pay) || {}) } });
+const shopFrom = (s) => ({ ...DEFAULT_SHOP, ...(s.shop || {}), ...(s.shop && !s.shop.week ? { week: cleanWeek(null, s.shop.closedDays) } : {}), pay: { ...DEFAULT_SHOP.pay, ...((s.shop && s.shop.pay) || {}) } });
 
 export async function getPriceList(db) {
   const s = await readAll(db);
@@ -72,15 +76,19 @@ function cleanShop(input) {
   const raw = String((input && input.whatsapp) || '').trim();
   const whatsapp = raw ? normalizePhone(raw) : '';
   if (raw && !whatsapp) throw badRequest('The WhatsApp number is not a valid phone number.');
+  const week = cleanWeek(input.week, input.closedDays);
   const days = Math.max(0, Math.min(60, Math.round(Number(input.turnaroundDays))));
   return {
     name,
     whatsapp,
     turnaroundDays: Number.isFinite(days) ? days : DEFAULT_SHOP.turnaroundDays,
     address: String(input.address || '').trim().slice(0, 120),
-    hours: String(input.hours || '').trim().slice(0, 80),
+    hours: String(input.hours || '').trim().slice(0, 80) || hoursText(week),
     pin: String(input.pin || '').trim().toUpperCase().slice(0, 20),
-    closedDays: cleanClosedDays(input.closedDays, DEFAULT_SHOP.closedDays),
+    week,
+    closedDates: cleanClosedDates(input.closedDates),
+    timezone: cleanTimeZone(input.timezone),
+    closedDays: cleanClosedDays(week.map((h, d) => (h ? -1 : d)), []),
     pay: cleanPay(input.pay),
   };
 }

@@ -172,6 +172,30 @@ const STATEMENTS = [
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS contact_name TEXT`,
   // true = a price the staff agreed for this order is used again for "Order again".
   `ALTER TABLE orders ADD COLUMN IF NOT EXISTS keep_price BOOLEAN NOT NULL DEFAULT TRUE`,
+
+  // ---- Part 13: accounts with a PIN, where to deliver, pictures of past work ----
+
+  // id = orders.account. A phone's nameless account gets a row here when the customer chooses a PIN.
+  `CREATE TABLE IF NOT EXISTS accounts (
+    id TEXT PRIMARY KEY,
+    name TEXT NOT NULL,
+    phone TEXT NOT NULL UNIQUE,
+    pin_hash TEXT NOT NULL,
+    verified BOOLEAN NOT NULL DEFAULT FALSE,
+    failed INTEGER NOT NULL DEFAULT 0,
+    locked_until TIMESTAMPTZ,
+    reset_hash TEXT,
+    reset_until TIMESTAMPTZ,
+    token_version INTEGER NOT NULL DEFAULT 0,
+    created_at TIMESTAMPTZ NOT NULL DEFAULT now(),
+    updated_at TIMESTAMPTZ NOT NULL DEFAULT now()
+  )`,
+  // The delivery area (name, as it was on the day), and the spot on the map: { lat, lng } or { link }.
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_area TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS delivery_area_id TEXT NOT NULL DEFAULT ''`,
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS place JSONB`,
+  // A small picture of the finished front (JPEG, base64), so people recognise their past work.
+  `ALTER TABLE orders ADD COLUMN IF NOT EXISTS thumb TEXT`,
 ];
 
 export async function migrate() {

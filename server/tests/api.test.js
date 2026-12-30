@@ -9,6 +9,7 @@ const { config } = await import('../src/config.js');
 const { pool } = await import('../src/db.js');
 const { migrate } = await import('../src/schema.js');
 const { createApp } = await import('../src/app.js');
+const { clock } = await import('../src/lib/clock.js');
 const { normalizePhone } = await import('../src/lib/phone.js');
 const { cleanOrderCode } = await import('../src/lib/codes.js');
 const fs = await import('node:fs/promises');
@@ -351,9 +352,9 @@ test('no design yet: the shop designs it (fee) or the customer sends it later', 
   assert.equal((await call('GET', `/orders/${o.id}`, { token: admin })).body.order.files[0].kind, 'reference');
   assert.equal(withLogo.body.estimate.total, 920);
 
-  const later = await call('POST', '/orders', { form: productForm({ id: 'banners', choice: { size: '1x2' } }, { artwork: 'later', delivery: 'deliver', address: 'Moi Avenue, opposite the bank' }, null) });
+  const later = await call('POST', '/orders', { form: productForm({ id: 'banners', choice: { size: '1x2' } }, { artwork: 'later', delivery: 'deliver', address: 'Moi Avenue, opposite the bank', area: 'cbd' }, null) });
   assert.equal(later.status, 201, JSON.stringify(later.body));
-  assert.equal(later.body.estimate.total, 2020); // banner 1820 + delivery 200
+  assert.equal(later.body.estimate.total, 1970); // banner 1820 + delivery 150
   assert.equal((await call('POST', '/orders', { form: productForm(CARDS, { artwork: 'later', delivery: 'deliver' }, null) })).status, 400); // deliver where?
   // The customer sends the design afterwards: with the key from their link, no phone number needed.
   const f = new FormData();
@@ -368,13 +369,13 @@ test('no design yet: the shop designs it (fee) or the customer sends it later', 
   assert.equal((await call('POST', `/orders/track/${later.body.code}/files`, { form: noKey })).status, 404);
 });
 
-test('products that are hidden or unknown cannot be ordered; express costs extra', async () => {
+test('products that are hidden or unknown cannot be ordered; faster costs extra', async () => {
   assert.equal((await call('POST', '/orders', { form: productForm({ id: 'certificates', choice: {} }) })).status, 400);
   assert.equal((await call('POST', '/orders', { form: productForm({ id: 'gold-bars', choice: {} }) })).status, 400);
   const std = await call('POST', '/orders', { form: productForm({ id: 'invitation-cards', choice: { quantity: 100 } }) });
-  const exp = await call('POST', '/orders', { form: productForm({ id: 'invitation-cards', choice: { quantity: 100 }, speed: 'express' }) });
+  const exp = await call('POST', '/orders', { form: productForm({ id: 'invitation-cards', choice: { quantity: 100 }, speed: 'next-day' }) });
   assert.equal(std.status, 201);
-  assert.ok(exp.body.estimate.total > std.body.estimate.total, 'express costs more');
+  assert.ok(exp.body.estimate.total > std.body.estimate.total, 'faster costs more');
   assert.ok(new Date(exp.body.dueAt) < new Date(std.body.dueAt), 'and is ready sooner');
 });
 
@@ -409,7 +410,7 @@ test('the customer follows the order with the link key, and sees all their order
 // ---------- Part 11: nobody reaches someone else's orders ----------
 
 test('ordering with someone else\'s phone number opens nothing of theirs', async () => {
-  const victim = await call('POST', '/orders', { form: productForm(CARDS, { phone: '0790 111 000', name: 'Mary Njeri', delivery: 'deliver', address: 'Gate 14, Kilimani' }) });
+  const victim = await call('POST', '/orders', { form: productForm(CARDS, { phone: '0790 111 000', name: 'Mary Njeri', delivery: 'deliver', address: 'Gate 14, Kilimani', area: 'other' }) });
   const thief = await call('POST', '/orders', { form: productForm(CARDS, { phone: '0790 111 000', name: 'Evil Bob' }) });
   assert.equal(thief.status, 201);
   const seen = await call('POST', '/me/orders', { token: thief.body.customerToken, json: {} });
@@ -708,4 +709,172 @@ test('the customer list and the till always agree, also after cancelling a paid 
   rows = await all();
   assert.deepEqual([till.owedByCustomers, till.toGiveBack], [add(rows, 'owes'), add(rows, 'giveBack')]);
   assert.equal(rows.find((c) => c.id === carol.id).giveBack, 0);
+});
+
+// ---------- Part 13: PIN accounts, same day, delivery, designs, pictures ----------
+
+const JPEG = `data:image/jpeg;base64,${Buffer.concat([Buffer.from([0xff, 0xd8, 0xff, 0xe0]), Buffer.alloc(200, 7)]).toString('base64')}`;
+const me = async (token, keys) => (await call('POST', '/me/orders', { token, json: { keys } })).body;
+const codes = (body) => body.orders.map((o) => o.code);
+
+test('PIN account: the orders of this phone, on any phone', async () => {
+  const phone = '0791 100 200';
+  const first = await call('POST', '/orders', { form: productForm(CARDS, { phone, name: 'Asha Said', delivery: 'deliver', area: 'cbd', address: 'Kimathi St', thumb: JPEG }) });
+  assert.equal(first.body.hasPin, false);
+  for (const pin of ['1234', '12', '1002', undefined]) assert.equal((await call('POST', '/me/account', { token: first.body.customerToken, json: { name: 'Asha Said', phone, pin } })).status, 400, String(pin));
+  const made = await call('POST', '/me/account', { token: first.body.customerToken, json: { name: 'Asha Said', phone, pin: '7391' } });
+  assert.equal(made.status, 201, JSON.stringify(made.body));
+  // The number is taken now, also for the same phone.
+  assert.equal((await call('POST', '/me/account', { json: { name: 'Thief', phone, pin: '8264' } })).status, 409);
+  assert.equal((await call('POST', '/me/account', { token: made.body.customerToken, json: { name: 'Asha', phone: '0791 100 299', pin: '8264' } })).status, 400);
+
+  // Another phone, that ordered something before logging in: both orders end up in one place.
+  const other = await call('POST', '/orders', { form: productForm(CARDS, { phone, name: 'Asha S.' }) });
+  assert.deepEqual(codes(await me(other.body.customerToken)), [other.body.code]);
+  const login = await call('POST', '/me/login', { token: other.body.customerToken, json: { phone: '+254 791 100 200', pin: '7391' } });
+  assert.equal(login.status, 200);
+  assert.deepEqual(codes(login.body), [other.body.code, first.body.code]);
+  assert.deepEqual([login.body.customer, login.body.lastPlace], [{ name: 'Asha Said', phone: '+254791100200', hasPin: true }, { address: 'Kimathi St', areaId: 'cbd', place: null }]);
+  assert.equal(login.body.orders.find((o) => o.code === first.body.code).picture, true);
+
+  // Same words for a wrong PIN and an unknown number: nobody learns who has an account.
+  const wrongPin = await call('POST', '/me/login', { json: { phone, pin: '0000' } });
+  const nobody = await call('POST', '/me/login', { json: { phone: '0799 999 999', pin: '0000' } });
+  assert.deepEqual([wrongPin.status, wrongPin.body], [nobody.status, nobody.body]);
+  assert.equal(wrongPin.status, 401);
+  await call('POST', '/me/login', { json: { phone, pin: '7391' } }); // right again: back to zero
+
+  // An order code (it is on receipts) no longer opens the account, only that one order.
+  const byCode = await call('POST', '/me/login', { json: { phone, code: first.body.code } });
+  assert.deepEqual([byCode.status, byCode.body.needs, byCode.body.customerToken], [403, 'pin', undefined]);
+});
+
+test('PIN guessing: locked after 5, a day from the 10th, and all at once does not help', async () => {
+  const phone = '0791 300 400';
+  const real = clock.now;
+  let t = new Date('2027-02-01T09:00:00+03:00').getTime();
+  clock.now = () => new Date(t);
+  try {
+    assert.equal((await call('POST', '/me/account', { json: { name: 'Lock Me', phone, pin: '7391' } })).status, 201);
+    const guess = (pin) => call('POST', '/me/login', { json: { phone, pin } });
+    // 60 guesses in the same moment: only 5 are looked at.
+    const all = await Promise.all(Array.from({ length: 60 }, (_, i) => guess(String(6000 + i))));
+    assert.deepEqual([all.filter((r) => r.status === 401).length, all.filter((r) => r.status === 429).length], [5, 55]);
+    assert.equal((await guess('7391')).status, 429); // the right PIN has to wait as well
+    t += 16 * 60000;
+    const more = [];
+    for (let i = 0; i < 8; i++) more.push((await guess('6100')).status);
+    assert.deepEqual(more, [401, 401, 401, 401, 401, 429, 429, 429]);
+    t += 60 * 60000;
+    assert.equal((await guess('7391')).status, 429);
+    t += 24 * 3600000;
+    assert.equal((await guess('7391')).status, 200);
+    assert.equal((await guess('6100')).status, 401); // counting starts again
+  } finally {
+    clock.now = real;
+  }
+});
+
+test('forgotten PIN: the shop gives a code after a call; old phones are logged out', async () => {
+  const phone = '0791 500 600';
+  const first = await call('POST', '/orders', { form: productForm(CARDS, { phone, name: 'Forgetful Fatuma' }) });
+  const made = await call('POST', '/me/account', { token: first.body.customerToken, json: { name: 'Forgetful Fatuma', phone, pin: '7391' } });
+  const customerId = (await call('GET', '/customers?q=791500600', { token: admin })).body.customers[0].id;
+  const page = async () => (await call('GET', `/customers/${customerId}`, { token: admin })).body.customer.account;
+  assert.deepEqual([(await page()).exists, (await page()).verified], [true, false]);
+  // An order typed in at the counter is not in the account yet: anyone could have chosen that PIN.
+  const counter = await call('POST', '/orders', { token: admin, form: productForm(CARDS, { phone, name: 'Forgetful Fatuma' }) });
+  assert.deepEqual(codes(await me(made.body.customerToken)), [first.body.code]);
+
+  assert.equal((await call('POST', `/customers/${customerId}/account/reset`, { json: {} })).status, 401); // staff only
+  assert.equal((await call('POST', `/customers/${customerId}/account/reset`, { token: made.body.customerToken, json: {} })).status, 401);
+  const reset = await call('POST', `/customers/${customerId}/account/reset`, { token: admin, json: {} });
+  assert.match(reset.body.code, /^\d{6}$/);
+  assert.ok(!JSON.stringify(await page()).includes(reset.body.code));
+  assert.equal((await call('POST', '/me/reset', { json: { phone, code: '000000', pin: '8264' } })).status, 401);
+  assert.equal((await call('POST', '/me/reset', { json: { phone, code: reset.body.code, pin: '1111' } })).status, 400);
+  const done = await call('POST', '/me/reset', { json: { phone, code: reset.body.code, pin: '8264' } });
+  assert.equal(done.status, 200, JSON.stringify(done.body));
+  assert.deepEqual(codes(done.body), [counter.body.code, first.body.code]); // spoken to: the counter order is there too
+  assert.equal((await call('POST', '/me/reset', { json: { phone, code: reset.body.code, pin: '9153' } })).status, 401); // once
+  assert.equal((await call('POST', '/me/login', { json: { phone, pin: '7391' } })).status, 401);
+  assert.equal((await call('POST', '/me/orders', { token: made.body.customerToken, json: {} })).status, 401); // the old phone
+  assert.equal((await call('POST', '/me/orders', { token: done.body.customerToken, json: {} })).status, 200);
+  // The next counter order joins straight away; the old phone's new order does not.
+  const next = await call('POST', '/orders', { token: admin, form: productForm(CARDS, { phone, name: 'Forgetful Fatuma' }) });
+  const old = await call('POST', '/orders', { token: made.body.customerToken, form: productForm(CARDS, { phone, name: 'Old Phone' }) });
+  assert.deepEqual(codes(await me(done.body.customerToken)), [next.body.code, counter.body.code, first.body.code]);
+  assert.deepEqual(codes(await me(old.body.customerToken)), [old.body.code]);
+});
+
+test('same day: by the shop\'s clock, never charged or promised when it is too late', async () => {
+  const real = clock.now;
+  const order = (speed) => call('POST', '/orders', { form: productForm({ ...CARDS, speed }, { phone: '0791 700 800', name: 'Quick Quinn' }) });
+  try {
+    clock.now = () => new Date('2027-02-01T10:30:00+03:00');
+    const ok = await order('same-day');
+    assert.equal(ok.status, 201, JSON.stringify(ok.body));
+    assert.deepEqual([ok.body.dueAt, ok.body.estimate.total], ['2027-02-01T14:00:00.000Z', 550]); // 17:00 in Nairobi; 420 + 30%
+    clock.now = () => new Date('2027-02-01T11:10:00+03:00');
+    assert.equal((await order('same-day')).status, 201); // was still typing
+    clock.now = () => new Date('2027-02-01T11:20:00+03:00');
+    const late = await order('same-day');
+    assert.deepEqual([late.status, /order before 11:00/.test(late.body.error)], [400, true]);
+    assert.equal((await order('teleport')).status, 400);
+    // 01:30 at night in Nairobi (still 31 January in London), one day of work.
+    clock.now = () => new Date('2027-02-01T01:30:00+03:00');
+    assert.equal((await order('standard')).body.dueAt, '2027-02-02T15:00:00.000Z');
+    clock.now = () => new Date('2026-12-31T10:00:00+03:00'); // New Year's Day is closed
+    assert.equal((await order('standard')).body.dueAt, '2027-01-02T11:00:00.000Z');
+  } finally {
+    clock.now = real;
+  }
+});
+
+test('delivery: the area decides the price, the place is a real one, the operator sees both', async () => {
+  const send = (fields) => call('POST', '/orders', { form: productForm(CARDS, { phone: '0791 900 100', name: 'Deliver Dan', delivery: 'deliver', address: 'Gate 5', ...fields }) });
+  assert.equal((await send({})).status, 400); // which area?
+  assert.equal((await send({ area: 'mars' })).status, 400);
+  const w = await send({ area: 'westlands', place: JSON.stringify({ lat: -1.2684, lng: 36.8117, acc: 20 }) });
+  assert.equal(w.body.estimate.total, 670);
+  const o = (await call('GET', `/orders/${await orderIdOf(w.body.code)}`, { token: admin })).body.order;
+  assert.deepEqual([o.area, o.place, o.address], ['Westlands', { lat: -1.2684, lng: 36.8117, acc: 20 }, 'Gate 5']);
+  // A pin on the map is enough; a link to somewhere else is thrown away.
+  assert.equal((await send({ area: 'cbd', address: '', place: JSON.stringify({ link: 'https://maps.app.goo.gl/abc' }) })).status, 201);
+  assert.equal((await send({ area: 'cbd', address: '', place: JSON.stringify({ link: 'https://evil.example/maps' }) })).status, 400);
+  const ask = await send({ area: 'other' });
+  const track = (await call('GET', `/orders/track/${ask.body.code}?key=${ask.body.key}`)).body.order;
+  assert.deepEqual([ask.body.estimate.total, track.deliveryAsk], [420, true]);
+  // Repeated: the same place and price.
+  const again = await call('POST', `/orders/track/${w.body.code}/reorder`, { json: { key: w.body.key } });
+  assert.equal(again.body.estimate.total, 670);
+});
+
+test('several designs travel to the operator; the picture is only for who may see the order', async () => {
+  const choice = { split: [100, 200], quantity: 300, sides: 2, art: [[0, 2], [1, 2]] };
+  const r = await call('POST', '/orders', { form: productForm({ id: 'business-cards', choice }, { phone: '0791 900 200', name: 'Two Names', thumb: JPEG }) });
+  const o = (await call('GET', `/orders/${await orderIdOf(r.body.code)}`, { token: admin })).body.order;
+  assert.deepEqual(o.recipe.base.designs, [{ front: 0, back: 2, qty: 100 }, { front: 1, back: 2, qty: 200 }]);
+  assert.equal(o.picture, true);
+  const pic = await call('GET', `/orders/track/${r.body.code}/picture?key=${r.body.key}`);
+  assert.equal(pic.res.headers.get('content-type'), 'image/jpeg');
+  assert.equal((await call('GET', `/orders/track/${r.body.code}/picture?key=wrong-wrong-wrong`)).status, 404);
+  // The design travels with "Order again", with more of each.
+  const again = await call('POST', `/orders/track/${r.body.code}/reorder`, { json: { key: r.body.key, quantity: 600 } });
+  const o2 = (await call('GET', `/orders/${await orderIdOf(again.body.code)}`, { token: admin })).body.order;
+  assert.deepEqual([o2.recipe.base.designs.map((d) => d.qty), o2.picture], [[200, 400], true]);
+  // Anything that is not a small JPEG is ignored.
+  for (const thumb of ['data:image/svg+xml;base64,PHN2Zz4=', 'javascript:alert(1)', `data:image/jpeg;base64,${'A'.repeat(100000)}`]) {
+    const bad = await call('POST', '/orders', { form: productForm(CARDS, { phone: '0791 900 300', name: 'No Picture', thumb }) });
+    assert.equal(bad.status, 201);
+    assert.equal((await call('GET', `/orders/track/${bad.body.code}/picture?key=${bad.body.key}`)).status, 404);
+  }
+});
+
+test('shop settings: opening hours and closed dates are cleaned; an old shop keeps its closed days', async () => {
+  const { shop } = (await call('GET', '/shop')).body;
+  const week = [null, ['09:00', '17:00'], ['09:00', '17:00'], ['09:00', '17:00'], ['09:00', '17:00'], ['09:00', '17:00'], null];
+  const saved = (await call('PUT', '/shop', { token: admin, json: { shop: { ...shop, hours: '', week, closedDates: [{ date: '2027-03-10', name: 'Idd' }, { date: 'x' }], timezone: 'Nowhere' } } })).body.shop;
+  assert.deepEqual([saved.hours, saved.closedDays, saved.closedDates, saved.timezone], ['Mon–Fri 09:00–17:00', [0, 6], [{ date: '2027-03-10', name: 'Idd' }], 'Africa/Nairobi']);
+  await call('PUT', '/shop', { token: admin, json: { shop } });
 });
