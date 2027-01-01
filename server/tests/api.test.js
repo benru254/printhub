@@ -890,3 +890,20 @@ test('a price list saved by an older PrintHub comes back complete, with its own 
   assert.deepEqual(now.delivery.areas.map((a) => [a.name, a.fee]), [['Within town', 333]]);
   await write(priceList);
 });
+
+test('only one program can open the built-in database; the lock is free again after it ends', async () => {
+  const { onlyOne } = await import('../src/lib/onlyOne.js');
+  const os = await import('node:os');
+  const path = await import('node:path');
+  const { spawn } = await import('node:child_process');
+  const dir = await fs.mkdtemp(path.join(os.tmpdir(), 'ph-lock-'));
+  const code = `const { onlyOne } = await import(${JSON.stringify(new URL('../src/lib/onlyOne.js', import.meta.url).href)}); await onlyOne(${JSON.stringify(dir)}); console.log('has it'); setInterval(() => {}, 1000);`;
+  const other = spawn(process.execPath, ['--input-type=module', '-e', code]);
+  await new Promise((r) => other.stdout.once('data', r));
+  await assert.rejects(onlyOne(dir, 0), { code: 'IN_USE' });
+  other.kill('SIGKILL'); // like a crash or a power cut
+  await new Promise((r) => other.once('exit', r));
+  const lock = await onlyOne(dir, 3000);
+  await new Promise((r) => lock.close(r));
+  await fs.rm(dir, { recursive: true });
+});

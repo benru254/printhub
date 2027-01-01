@@ -15,7 +15,7 @@ and pushes them on branches. Copilot does the file and terminal work on Reuben's
   - Database changes: ONLY add to `server/src/schema.js` (CREATE TABLE IF NOT EXISTS / ADD COLUMN IF NOT EXISTS).
   - After pulling server changes: stop and restart `npm run dev` in `server/`.
   - Never commit `server/.env` or `server/uploads/`. `npm test` in `server/` wipes TEST_DATABASE_URL only.
-- Plain JavaScript (no TypeScript). Node 20+.
+- Plain JavaScript (no TypeScript). Node 22.13+.
 
 ## Every task
 1. `git pull` first. Claude's work arrives on branches named `claude/<feature>`.
@@ -83,3 +83,5 @@ and pushes them on branches. Copilot does the file and terminal work on Reuben's
 - Faster options are `priceList.speeds`, delivery is `priceList.delivery.areas`. There is no `rush`, `quote.express` or `delivery.fee` any more. Anything that reads a saved price list goes through `fullPriceList`.
 - Accounts (`server/src/modules/accounts/`): PINs are stored as a hash only. Wrong tries are counted and locked in ONE SQL statement; do not split it. A PIN does not prove that the phone number is theirs, so orders made at the counter join an account only after staff confirm it.
 - A location link is only accepted from real Google Maps hosts (`core/place.js`). Never open or fetch a link a customer typed.
+- Only one program may open the built-in database: `server/src/lib/onlyOne.js` takes a lock BEFORE the database is opened. Two at once destroyed the data in a test. Do not remove it or open the database before it.
+- Guides for Reuben: `README.md` (set up and run), `docs/HOW-IT-WORKS.md`, `docs/NEXT-STEPS.md`. When setup, steps or branches change, update them in the same PR. After merging to `main`, take the `git switch claude/customer-side` lines out of `README.md`.

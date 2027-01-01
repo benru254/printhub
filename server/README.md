@@ -6,7 +6,7 @@ One server for every PrintHub tool:
 - Staff log in, check orders, change status, message the customer, add notes and files.
 - Every change is saved with who made it (`order_events`, `staff_events`).
 
-Stack: Node 20+, Express 5, PostgreSQL, and files kept in a folder (`UPLOAD_DIR`). Every package has an MIT or BSD licence.
+Stack: Node 22.13+, Express 5, PostgreSQL, and files kept in a folder (`UPLOAD_DIR`). Every package has an MIT or BSD licence.
 
 ## Run it
 

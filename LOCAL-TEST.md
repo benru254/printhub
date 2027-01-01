@@ -5,7 +5,9 @@ internet, and no customer can reach it.
 
 ## 1. Start it (Windows)
 
-You need Node.js 20 or newer (https://nodejs.org, the LTS button). You do **not** need
+First time on this computer? Follow [README.md](README.md), part 1.
+
+You need Node.js 22.13 or newer (https://nodejs.org, the LTS button). You do **not** need
 PostgreSQL: with no `server/.env` file PrintHub keeps its orders in its own built-in
 database, in the folder `server/data`.
 
