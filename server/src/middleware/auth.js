@@ -16,8 +16,9 @@ export function signToken(staff) {
 // to a phone number, because anyone can type someone else's number. It can never be used as staff.
 const CUSTOMER_DAYS = 365;
 
-export function signAccountToken(account) {
-  return jwt.sign({ sub: account, kind: 'account' }, config.jwtSecret, { expiresIn: `${CUSTOMER_DAYS}d` });
+// v = the version of the account: it goes up when the PIN is reset, so old phones are logged out.
+export function signAccountToken(account, v = 0) {
+  return jwt.sign({ sub: account, kind: 'account', v }, config.jwtSecret, { expiresIn: `${CUSTOMER_DAYS}d` });
 }
 
 function bearer(req) {
@@ -32,7 +33,10 @@ export async function whoIsAsking(req, _res, next) {
     const token = bearer(req);
     if (token) {
       const payload = jwt.verify(token, config.jwtSecret);
-      if (payload.kind === 'account') req.account = String(payload.sub);
+      if (payload.kind === 'account') {
+        const known = await get('SELECT token_version FROM accounts WHERE id = $1', [String(payload.sub)]);
+        if (!known || known.token_version === (payload.v || 0)) req.account = String(payload.sub);
+      }
       else if (payload.kind === 'staff') {
         const staff = await get('SELECT id, name, username, role, active FROM staff WHERE id = $1', [payload.sub]);
         if (staff && staff.active) req.staff = staff;

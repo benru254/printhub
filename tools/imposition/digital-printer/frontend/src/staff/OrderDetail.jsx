@@ -1,5 +1,5 @@
 import { useEffect, useState } from 'react';
-import { formatMoney } from '@engine';
+import { formatMoney, mapUrl } from '@engine';
 import { api, STATUS_LABELS, ORDER_TOOLS, formatWhen } from '../lib/api.js';
 import { downloadBytes } from '../lib/download.js';
 import { trackUrl } from '../lib/customer.js';
@@ -152,7 +152,13 @@ export default function OrderDetail({ id, me, shop, onBack, onOpenInTool }) {
         {orderBadges(order).length > 0 && (
           <p className="job-badges">{orderBadges(order).map((b) => <span key={b.text} className={`job-badge job-badge-${b.tone}`}>{b.text}</span>)}</p>
         )}
-        {order.delivery === 'deliver' && <p className="customer-notes">Deliver to: {order.address}</p>}
+        {order.delivery === 'deliver' && (
+          <p className="customer-notes">
+            Deliver to: {[order.area, order.address].filter(Boolean).join(', ') || 'see the map'}
+            {order.place && <> · <a href={mapUrl(order.place)} target="_blank" rel="noreferrer">Open in Google Maps</a></>}
+          </p>
+        )}
+        {order.quote && order.quote.deliveryAsk && <p className="note-warn">The customer’s area is not on your list, so delivery is not in the price yet. Agree on it, then change the price under Money.</p>}
         {order.notes && <p className="customer-notes">“{order.notes}”</p>}
         <div className="contact-row due-row">
           <label className="hint" htmlFor="od-due">Needed by</label>
@@ -212,7 +218,7 @@ export default function OrderDetail({ id, me, shop, onBack, onOpenInTool }) {
             </li>
           ))}
         </ul>
-        {s.designs > 1 && <p className="note-warn">{s.designs} different designs in one file{s.split ? `: ${s.split.map((n, i) => `design ${i + 1} × ${n}`).join(', ')}` : ''}. Our cards tool lays out one design only: use your imposition program and add the result with “Add print-ready PDF”.</p>}
+        {s.designs > 1 && <p className="hint">{s.designs} different designs in one file{s.split ? `: ${s.split.map((n, k) => `design ${k + 1} × ${n}`).slice(0, 12).join(', ')}${s.split.length > 12 ? '…' : ''}` : ''}. The tool lays them all out.</p>}
         {canOpen && (
           <button type="button" className="primary spaced-top" disabled={!!busy} onClick={() => act('open', async () => onOpenInTool(order, await fetchFile(design), design.name))}>
             {busy === 'open' ? 'Opening…' : `Open in ${ORDER_TOOLS[toolId]}: lay out, save, send proof`}

@@ -4,6 +4,7 @@
 
 import { getSheet, orientSheet } from '../../core/sheets.js';
 import { computeArtFit } from '../../core/artFit.js';
+import { cleanDesigns, gangSheets } from '../../core/artPages.js';
 import { DEFAULT_PRINTER } from '../../core/printers.js';
 import { clampRadius } from '../../core/shapes.js';
 import { pressMarks, PRESS_STRIP } from '../../core/pressMarks.js';
@@ -24,21 +25,30 @@ function fitInsideBorder(page, out, border, mode) {
  * It decides whether "auto" makes bleed for a file that has none.
  * inkNear: true when text or detail is so close to the edge that a white border would touch it.
  * edgeMixed: true when the edge is NOT one colour, so touching pieces are a risk (only a note).
+ * base.designs: several designs in one file, [{ front, back, qty }] with page numbers (core/artPages.js).
+ * design: which of them `sides` and `fits` describe (what the screen is showing).
  * contour: for shape 'contour', the cut lines found around the design
  * ({ outlines, coverage, pieces } from contourFromPixels), or null while they are being found.
  */
-export function planCards({ geometry, base, overrides = {}, customSheets = [], printer = DEFAULT_PRINTER, inkTouches = false, inkNear = false, edgeMixed = false, contour = null }) {
-  const sides = geometry.pages.slice(0, 2);
+export function planCards({ geometry, base, overrides = {}, customSheets = [], printer = DEFAULT_PRINTER, inkTouches = false, inkNear = false, edgeMixed = false, contour = null, design = 0 }) {
+  const designs = cleanDesigns(base.designs, geometry.pages.length);
+  const shown = designs ? designs[Math.min(Math.max(0, design), designs.length - 1)] : null;
+  const pagesOf = (d) => [d.front, d.back].filter((i) => i !== null).map((i) => geometry.pages[i]);
+  const sides = shown ? pagesOf(shown) : geometry.pages.slice(0, 2);
   const first = sides[0];
-  const twoSided = sides.length >= 2;
+  const twoSided = designs ? designs.some((d) => d.back !== null) : sides.length >= 2;
+  const many = !!designs && designs.length > 1;
+  // Every page that gets printed, once.
+  const used = designs ? [...new Set(designs.flatMap((d) => [d.front, d.back]).filter((i) => i !== null))].map((i) => geometry.pages[i]) : sides;
+  // One layout for all designs, so it cannot depend on the edge of the one on the screen.
+  if (many) inkTouches = true;
 
   const out = base.size ? { w: base.size.w, h: base.size.h } : { w: first.trimMm.w, h: first.trimMm.h };
   const mode = base.size ? base.fitMode : 'fill';
 
-  let fits = sides.map((p) =>
-    computeArtFit({ srcW: p.trimMm.w, srcH: p.trimMm.h, srcBleed: p.bleedMm, outW: out.w, outH: out.h, mode })
-  );
-  const sourceBleed = Math.min(MAX_BLEED, ...fits.map((f) => f.maxBleed));
+  let fitOf = (p) => computeArtFit({ srcW: p.trimMm.w, srcH: p.trimMm.h, srcBleed: p.bleedMm, outW: out.w, outH: out.h, mode });
+  let fits = sides.map(fitOf);
+  const sourceBleed = Math.min(MAX_BLEED, ...used.map((p) => fitOf(p).maxBleed));
 
   // Make bleed when the file doesn't have enough: always for mirror/stretch,
   // and on "auto" only when colour touches the edge (white edges don't need it).
@@ -59,7 +69,7 @@ export function planCards({ geometry, base, overrides = {}, customSheets = [], p
   // Work and turn: fronts on the left half, backs on the right half, one set of plates.
   // The sheet is turned left to right, so the left and right margins must be equal.
   const plotter = base.cutter === 'plotter' || base.shape === 'contour';
-  const wantTurn = !!base.workAndTurn && twoSided && !plotter;
+  const wantTurn = !!base.workAndTurn && twoSided && !plotter && !many;
   const printerTop = settings.margins.top;
   if (wantTurn) {
     const lr = Math.max(settings.margins.left, settings.margins.right);
@@ -116,12 +126,25 @@ export function planCards({ geometry, base, overrides = {}, customSheets = [], p
     const shrunk = inkTouches || inkNear;
     border = { mm: layout.border, wholeSheet: layout.wholeSheet, shrunk };
     settings.safe = Math.max(settings.safe, layout.border + 1);
-    if (shrunk) fits = sides.map((p) => fitInsideBorder(p, out, layout.border, base.fitMode));
+    if (shrunk) {
+      fitOf = (p) => fitInsideBorder(p, out, layout.border, base.fitMode);
+      fits = sides.map(fitOf);
+    }
     border.scale = fits[0].scale;
   }
+  // Several designs: which one goes in every spot of every sheet.
+  const art = used.map((page) => ({ page, fit: fitOf(page) }));
+  const at = (i) => (i === null ? null : used.findIndex((p) => p === geometry.pages[i]));
+  const run = many ? gangSheets(designs, layout.count) : null;
+  if (designs) settings.copies = designs.reduce((a, d) => a + d.qty, 0);
   const resized = Math.abs(out.w - first.trimMm.w) > 0.05 || Math.abs(out.h - first.trimMm.h) > 0.05;
 
   return {
+    // designs: null, or [{ front, back, qty }] where front and back point into `art`.
+    // run: null, or { sheets, kinds } = the different sheets to print (several designs).
+    designs: designs && designs.map((d) => ({ front: at(d.front), back: at(d.back), qty: d.qty })),
+    art,
+    run,
     sides,
     out,
     mode,

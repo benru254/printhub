@@ -5,8 +5,9 @@ const ICON = { good: '✓', check: 'i', low: '!' };
 
 // "Your design": most customers do NOT have a print-ready file. So there are three honest
 // answers: here it is, please make one for me, or I will send it later.
+//   bare = the design is shown big below, so no small picture here
 //   file = { name, thumb, pages } once a file is chosen     check = checkArtwork() result
-export default function ArtworkPicker({ artwork, onArtwork, file, check, busy, error, onFiles, onRemove, designFee, currency }) {
+export default function ArtworkPicker({ artwork, onArtwork, file, check, busy, reading, bare, error, onFiles, onRemove, designFee, currency }) {
   const input = useRef(null);
   const options = [
     { value: 'upload', title: 'I have my design', sub: 'PDF or picture' },
@@ -42,7 +43,7 @@ export default function ArtworkPicker({ artwork, onArtwork, file, check, busy, e
           />
           {file ? (
             <div className="art-file">
-              {file.thumb && <img className="art-thumb" src={file.thumb} alt="Your design, first page" />}
+              {!bare && file.thumb && <img className="art-thumb" src={file.thumb} alt="Your design, first page" />}
               <div className="art-file-text">
                 <strong>{file.name}</strong>
                 <span className="hint">{file.pages} {file.pages === 1 ? 'page' : 'pages'}</span>
@@ -54,7 +55,7 @@ export default function ArtworkPicker({ artwork, onArtwork, file, check, busy, e
             </div>
           ) : (
             <button type="button" className={`art-pick ${artwork === 'upload' ? 'art-pick-main' : ''}`} onClick={() => input.current.click()} disabled={busy}>
-              {busy ? 'Reading your file…' : pickText}
+              {busy ? reading || 'Reading your file…' : pickText}
               {!busy && artwork === 'upload' && <small>For front and back pictures, choose both</small>}
             </button>
           )}

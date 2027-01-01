@@ -15,7 +15,7 @@ and pushes them on branches. Copilot does the file and terminal work on Reuben's
   - Database changes: ONLY add to `server/src/schema.js` (CREATE TABLE IF NOT EXISTS / ADD COLUMN IF NOT EXISTS).
   - After pulling server changes: stop and restart `npm run dev` in `server/`.
   - Never commit `server/.env` or `server/uploads/`. `npm test` in `server/` wipes TEST_DATABASE_URL only.
-- Plain JavaScript (no TypeScript). Node 20+.
+- Plain JavaScript (no TypeScript). Node 22.13+.
 
 ## Every task
 1. `git pull` first. Claude's work arrives on branches named `claude/<feature>`.
@@ -73,4 +73,15 @@ and pushes them on branches. Copilot does the file and terminal work on Reuben's
 - `product.minQty`: fewer pieces cost the same as the smallest quantity. `choice.split` = how many of each name; `quantity` is always their sum.
 - Lamination kinds (`priceList.laminates`) and services (`priceList.services`) are lists the shop edits. Never write 'matt' or 'gloss' into code; use `findLaminate`, `laminateChoices`, `servicesFor`, `serviceLine`. A new way of charging goes into `SERVICE_UNITS` and `serviceLine`, nowhere else.
 - `base.edge = 'touch'`: colour to the edge with pieces touching. Only when `oneColourEdge` says the edge is one colour. The customer's phone checks the file and sends `choice.touch`.
-- The cards tool lays out ONE front and ONE back. Saving from it is switched off for orders with several designs, because it would print the wrong backs. Do not remove that until the tool can do it.
+- The cards tool lays out several designs (Part 13). Saving stays switched off while the number of designs in the tool differs from the order. Do not remove that check.
+
+## Added in Part 13 (keep these rules)
+- Which page is what: ONE module, `engine/core/artPages.js`. A design is `[front, back | null]` with page numbers from 0. The phone guesses (`guessPages`), the customer confirms, the order saves it in `choice.art`, and `productRecipe` turns it into `base.designs`. Never write a second rule for "page 2 is the back".
+- With several designs `plan.run.kinds` lists the sheets, and the PDF holds EVERY sheet (`runIsWhole`): it is printed once. `plan.art` holds all pages; `plan.sides` is only the design on the screen.
+- The customer's preview uses the same `planCards` call as the operator's tool. Keep it that way: what the customer sees is what is printed.
+- Time: never use `new Date().getDay()` or `getHours()` for shop rules. Use `core/workdays.js` with the shop (`shopClock`, `readyDate`, `speedClosed`); on the server the time is `clock.now()`.
+- Faster options are `priceList.speeds`, delivery is `priceList.delivery.areas`. There is no `rush`, `quote.express` or `delivery.fee` any more. Anything that reads a saved price list goes through `fullPriceList`.
+- Accounts (`server/src/modules/accounts/`): PINs are stored as a hash only. Wrong tries are counted and locked in ONE SQL statement; do not split it. A PIN does not prove that the phone number is theirs, so orders made at the counter join an account only after staff confirm it.
+- A location link is only accepted from real Google Maps hosts (`core/place.js`). Never open or fetch a link a customer typed.
+- Only one program may open the built-in database: `server/src/lib/onlyOne.js` takes a lock BEFORE the database is opened. Two at once destroyed the data in a test. Do not remove it or open the database before it.
+- Guides for Reuben: `README.md` (set up and run), `docs/HOW-IT-WORKS.md`, `docs/NEXT-STEPS.md`. When setup, steps or branches change, update them in the same PR. After merging to `main`, take the `git switch claude/customer-side` lines out of `README.md`.

@@ -1,6 +1,6 @@
 @echo off
 rem Starts PrintHub on this computer. Double-click it, or run it from PowerShell: .\start-printhub.bat
-rem First run takes a few minutes (it downloads what PrintHub needs). Needs Node.js 20 or newer.
+rem First run takes a few minutes (it downloads what PrintHub needs). Needs Node.js 22.13 or newer.
 cd /d "%~dp0"
 
 where node >nul 2>nul

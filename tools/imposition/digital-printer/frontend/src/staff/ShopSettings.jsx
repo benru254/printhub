@@ -5,6 +5,8 @@ import { store } from '../lib/storage.js';
 import { loadPrinters } from '../lib/printers.js';
 import ServicesEditor from './ServicesEditor.jsx';
 import PriceTester from './PriceTester.jsx';
+import HoursEditor from './HoursEditor.jsx';
+import { SpeedsEditor, AreasEditor } from './WhenEditors.jsx';
 
 function Price({ label, hint, value, onChange }) {
   return (
@@ -15,7 +17,6 @@ function Price({ label, hint, value, onChange }) {
   );
 }
 
-const DAYS = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 const PAY = [
   { value: 'none', label: 'Only at the shop (no number shown)' },
   { value: 'till', label: 'M-Pesa Till (Buy Goods)' },
@@ -65,7 +66,6 @@ export default function ShopSettings({ onShop }) {
   const setPaper = (i, patch) => setPl({ ...pl, papers: pl.papers.map((p, j) => (j === i ? { ...p, ...patch } : p)) });
   const setPay = (patch) => setShop({ ...shop, pay: { ...shop.pay, ...patch } });
   const setMaterial = (i, patch) => setPl({ ...pl, largeFormat: { ...pl.largeFormat, materials: pl.largeFormat.materials.map((m, j) => (j === i ? { ...m, ...patch } : m)) } });
-  const closed = shop.closedDays || [0];
   const setTier = (i, patch) => setPl({ ...pl, discounts: pl.discounts.map((t, j) => (j === i ? { ...t, ...patch } : t)) });
   const setFilm = (i, patch) => setPl({ ...pl, laminates: pl.laminates.map((l, j) => (j === i ? { ...l, ...patch } : l)) });
   // One sheet of the usual card, colour on both sides: what each discount step makes of it.
@@ -82,14 +82,8 @@ export default function ShopSettings({ onShop }) {
         <label className="price-field"><span>Shop name</span><input className="num" required value={shop.name} onChange={(e) => setShop({ ...shop, name: e.target.value })} /></label>
         <label className="price-field"><span>WhatsApp number<small> · customers get a “message the shop” button</small></span><input className="num" type="tel" placeholder="0712 345 678" value={shop.whatsapp} onChange={(e) => setShop({ ...shop, whatsapp: e.target.value })} /></label>
         <label className="price-field"><span>Where customers collect<small> · street, building</small></span><input className="num" maxLength={120} placeholder="Kimathi St, Corner House, 2nd floor" value={shop.address} onChange={(e) => setShop({ ...shop, address: e.target.value })} /></label>
-        <label className="price-field"><span>Opening hours</span><input className="num" maxLength={80} placeholder="Mon–Sat 8am–6pm" value={shop.hours} onChange={(e) => setShop({ ...shop, hours: e.target.value })} /></label>
         <label className="price-field"><span>KRA PIN<small> · printed on receipts, optional</small></span><input className="num" maxLength={20} value={shop.pin} onChange={(e) => setShop({ ...shop, pin: e.target.value })} /></label>
-        <div className="field-label spaced">Closed on <small className="hint inline-hint">ready dates skip these days</small></div>
-        <div className="pe-picks">
-          {DAYS.map((d, i) => (
-            <button key={d} type="button" aria-pressed={closed.includes(i)} className={`group ${closed.includes(i) ? 'group-on' : ''}`} onClick={() => setShop({ ...shop, closedDays: closed.includes(i) ? closed.filter((x) => x !== i) : [...closed, i] })}>{d}</button>
-          ))}
-        </div>
+        <HoursEditor shop={shop} onChange={(patch) => setShop({ ...shop, ...patch, hours: '' })} />
         <label className="price-field"><span>Days to finish an order made in the tools<small> · products have their own</small></span><input className="num" type="number" min="0" max="60" value={shop.turnaroundDays} onChange={(e) => setShop({ ...shop, turnaroundDays: e.target.value })} /></label>
 
         <div className="field-label spaced">How customers pay</div>
@@ -205,20 +199,12 @@ export default function ShopSettings({ onShop }) {
 
         <div className="field-label spaced">Extras</div>
         <Price label="Design by the shop" hint="per order" value={pl.design.fee} onChange={(v) => setGroup('design', 'fee', v)} />
-        <label className="switch-row"><span>Offer express</span><input type="checkbox" className="switch" checked={!!pl.rush.enabled} onChange={(e) => setGroup('rush', 'enabled', e.target.checked)} /></label>
-        {pl.rush.enabled && (
-          <>
-            <Price label="Express costs" hint="% more" value={pl.rush.pct} onChange={(v) => setGroup('rush', 'pct', v)} />
-            <Price label="Express is ready in" hint="working days, 0 = same day" value={pl.rush.days} onChange={(v) => setGroup('rush', 'days', v)} />
-          </>
-        )}
-        <label className="switch-row"><span>Offer delivery</span><input type="checkbox" className="switch" checked={!!pl.delivery.enabled} onChange={(e) => setGroup('delivery', 'enabled', e.target.checked)} /></label>
-        {pl.delivery.enabled && (
-          <>
-            <Price label="Delivery fee" value={pl.delivery.fee} onChange={(v) => setGroup('delivery', 'fee', v)} />
-            <label className="price-field"><span>Where you deliver</span><input className="num" maxLength={80} value={pl.delivery.note} onChange={(e) => setGroup('delivery', 'note', e.target.value)} /></label>
-          </>
-        )}
+        <div className="field-label spaced">Faster than normal</div>
+        <SpeedsEditor speeds={pl.speeds} currency={pl.currency} onChange={(speeds) => setPl({ ...pl, speeds })} />
+
+        <div className="field-label spaced">Delivery</div>
+        <label className="switch-row"><span>We deliver</span><input type="checkbox" className="switch" checked={!!pl.delivery.enabled} onChange={(e) => setGroup('delivery', 'enabled', e.target.checked)} /></label>
+        {pl.delivery.enabled && <AreasEditor areas={pl.delivery.areas} currency={pl.currency} onChange={(areas) => setGroup('delivery', 'areas', areas)} />}
 
         <PriceTester shop={data} priceList={pl} catalogue={data.catalogue} />
         <button type="submit" className="primary slim" disabled={busy}>{busy ? 'Saving…' : 'Save prices'}</button>

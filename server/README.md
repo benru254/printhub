@@ -6,7 +6,7 @@ One server for every PrintHub tool:
 - Staff log in, check orders, change status, message the customer, add notes and files.
 - Every change is saved with who made it (`order_events`, `staff_events`).
 
-Stack: Node 20+, Express 5, PostgreSQL, and files kept in a folder (`UPLOAD_DIR`). Every package has an MIT or BSD licence.
+Stack: Node 22.13+, Express 5, PostgreSQL, and files kept in a folder (`UPLOAD_DIR`). Every package has an MIT or BSD licence.
 
 ## Run it
 
@@ -80,6 +80,19 @@ Losing these folders loses every order, payment and customer file.
 | `GET /api/customers?filter=owing` or `quiet` | staff | Who owes, who has gone quiet |
 | `PUT /api/shop` `{ catalogue }` | admin | Change the products |
 | `GET /api/local` | staff | The addresses to open PrintHub from a phone |
+
+## Part 13 addresses
+
+| Address | Who | What |
+|---|---|---|
+| `POST /api/me/account` `{ name, phone, pin }` | customer | Choose a PIN; this phone's orders become an account |
+| `POST /api/me/login` `{ phone, pin }` | customer | Log in on any phone. `{ phone, code }` still works while there is no PIN |
+| `POST /api/me/reset` `{ phone, code, pin }` | customer | New PIN with the 6-number code from the shop |
+| `POST /api/customers/:id/account/confirm` | staff | "I called this number: it is them" |
+| `POST /api/customers/:id/account/reset` | staff | Makes the 6-number code (24 hours, works once) |
+| `GET /api/orders/track/:code/picture?key=` | customer | Small picture of the design |
+
+Five wrong PINs lock the account for 15 minutes; from the tenth it is 24 hours. A new order may also hold `area`, `place` (map location) and `thumb` (small JPEG).
 
 ## Who can see which orders
 - An order belongs to an **account** (`orders.account`): a random id for the phone that sent it. The customer token holds that id, never the customer number: anyone can type someone else's phone number.

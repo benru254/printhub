@@ -12,6 +12,8 @@
 // prices (plates + setup + running) and the extras (design help, express, delivery).
 // Products and their price ladders are worked out in productPrice.js.
 
+import { cleanTime } from './workdays.js';
+
 export const A3_AREA = 297 * 420;
 
 // How many "big sheets" a sheet counts as. A3 and SRA3 = 1, A4 = 0.5, others by their area.
@@ -98,8 +100,14 @@ export const DEFAULT_PRICE_LIST = {
   },
 
   design: { fee: 500 }, // "I don't have a design": the shop makes one
-  rush: { enabled: true, pct: 30, days: 1 }, // express: +30%, ready in 1 working day
-  delivery: { enabled: true, fee: 200, note: 'Within town' },
+  // FASTER than normal. days = working days (0 = the same day), before = order before this time,
+  // by = ready at this time, pct / fee = what it costs more, maxSheets = only jobs up to this size.
+  speeds: [
+    { id: 'same-day', name: 'Same day', days: 0, before: '11:00', by: '17:00', pct: 30, fee: 0, maxSheets: 100 },
+    { id: 'next-day', name: 'Next day', days: 1, before: '16:00', by: '17:00', pct: 15, fee: 0, maxSheets: 500 },
+  ],
+  // Delivery: a price for each area the shop goes to.
+  delivery: { enabled: true, areas: [{ id: 'cbd', name: 'Nairobi CBD', fee: 150 }, { id: 'westlands', name: 'Westlands', fee: 250 }, { id: 'rongai', name: 'Rongai', fee: 400 }] },
 };
 
 // The ways a service can be charged.
@@ -150,8 +158,12 @@ export function fullPriceList(priceList) {
     },
     offset: group('offset'),
     design: group('design'),
-    rush: group('rush'),
-    delivery: group('delivery'),
+    // Older lists had one "express" and one delivery fee.
+    speeds: Array.isArray(pl.speeds) ? pl.speeds : pl.rush ? (pl.rush.enabled ? [{ id: 'express', name: 'Express', days: num(pl.rush.days, 1), before: '', by: '', pct: num(pl.rush.pct), fee: 0, maxSheets: 0 }] : []) : d.speeds,
+    delivery: pl.delivery ? {
+      enabled: !!pl.delivery.enabled,
+      areas: Array.isArray(pl.delivery.areas) ? pl.delivery.areas : [{ id: 'town', name: pl.delivery.note || 'Within town', fee: num(pl.delivery.fee) }],
+    } : d.delivery,
   };
 }
 
@@ -334,6 +346,32 @@ export function cleanPriceList(input) {
     };
   });
   if (new Set(services.map((s) => s.id)).size !== services.length) throw new Error('Two services have the same id.');
+  const clock = (v, what) => {
+    if (v === undefined || v === null || v === '') return '';
+    const t = cleanTime(v);
+    if (!t) throw new Error(`${what}: write the time like 11:00.`);
+    return t;
+  };
+  const speeds = full.speeds.slice(0, 10).map((s, i) => {
+    const name = line(s && s.name, 40);
+    if (!name) throw new Error(`Faster option ${i + 1}: enter a name.`);
+    const pct = price(s.pct || 0, name);
+    if (pct > 500) throw new Error(`${name}: ${pct}% is too much.`);
+    const id = makeId(s.id, `speed${i + 1}`);
+    return {
+      id: id === 'standard' ? `speed${i + 1}` : id, name, days: Math.min(30, Math.floor(num(s.days))), before: clock(s.before, `${name}, order before`), by: clock(s.by, `${name}, ready by`),
+      pct, fee: price(s.fee || 0, name), maxSheets: Math.floor(num(s.maxSheets)), ...(s.active === false ? { active: false } : {}),
+    };
+  });
+  if (new Set(speeds.map((s) => s.id)).size !== speeds.length) throw new Error('Two faster options have the same id.');
+  const areas = full.delivery.areas.slice(0, 200).map((a, i) => {
+    const name = line(a && a.name, 60);
+    if (!name) throw new Error(`Delivery area ${i + 1}: enter a name.`);
+    const id = makeId(a.id, `area${i + 1}`);
+    return { id: id === 'other' ? `area${i + 1}` : id, name, fee: price(a.fee, name) };
+  });
+  if (new Set(areas.map((a) => a.id)).size !== areas.length) throw new Error('Two delivery areas have the same id.');
+  if (full.delivery.enabled && !areas.length) throw new Error('Delivery is on: add at least one area, or switch it off.');
   // A value the shop typed, else the example value.
   const pick = (group, key, what) => price(src[group] && src[group][key] !== undefined ? src[group][key] : d[group][key], what);
   const whole = (group, key, min, max) => {
@@ -397,11 +435,7 @@ export function cleanPriceList(input) {
       extraDays: whole('offset', 'extraDays', 0, 60),
     },
     design: { fee: pick('design', 'fee', 'Design fee') },
-    rush: { enabled: flag('rush', 'enabled'), pct: whole('rush', 'pct', 0, 300), days: whole('rush', 'days', 0, 30) },
-    delivery: {
-      enabled: flag('delivery', 'enabled'),
-      fee: pick('delivery', 'fee', 'Delivery fee'),
-      note: String(src.delivery && src.delivery.note !== undefined ? src.delivery.note : d.delivery.note).trim().slice(0, 80),
-    },
+    speeds,
+    delivery: { enabled: !!full.delivery.enabled, areas },
   };
 }

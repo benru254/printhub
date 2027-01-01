@@ -24,12 +24,16 @@ export function makeBleedCanvas(render, fit, page, ebMm, k, method) {
   return canvas;
 }
 
-// Small versions for the live sheet preview (one per side).
+// The pages that get printed: front and back, or (several designs) every page once.
+const printed = (plan) => (plan.designs ? plan.art : plan.sides.map((page, i) => ({ page, fit: plan.fits[i] })));
+
+// Small versions for the live sheet preview, in the same order as `renders`.
 export function previewBleedCanvases(plan, renders) {
   const eb = plan.layout.effBleed;
-  if (!plan.madeBleed || eb <= 0 || renders.length < plan.sides.length) return null;
-  const k = Math.min(6, PREVIEW_MAX_PX / Math.max(plan.out.w + 2 * eb, plan.out.h + 2 * eb));
-  return plan.sides.map((page, i) => makeBleedCanvas(renders[i], plan.fits[i], page, eb, k, plan.madeBleed));
+  const art = printed(plan);
+  if (!plan.madeBleed || eb <= 0 || renders.length < art.length || art.some((_, i) => !renders[i])) return null;
+  const k = Math.min(6, (art.length > 6 ? 360 : PREVIEW_MAX_PX) / Math.max(plan.out.w + 2 * eb, plan.out.h + 2 * eb));
+  return art.map(({ page, fit }, i) => makeBleedCanvas(renders[i], fit, page, eb, k, plan.madeBleed));
 }
 
 /**
@@ -42,9 +46,7 @@ export async function printBleedArt(pdf, plan) {
   const longest = Math.max(plan.out.w + 2 * eb, plan.out.h + 2 * eb);
   const k = Math.min(PRINT_PX_PER_MM, PRINT_MAX_PX / longest);
   const result = [];
-  for (let i = 0; i < plan.sides.length; i++) {
-    const page = plan.sides[i];
-    const fit = plan.fits[i];
+  for (const { page, fit } of printed(plan)) {
     const pageLongMm = Math.max(page.trimMm.w + 2 * page.bleedMm, page.trimMm.h + 2 * page.bleedMm);
     // Enough page pixels for k pixels per mm on the finished piece.
     const px = Math.min(PRINT_MAX_PX, Math.ceil(pageLongMm * k * Math.max(fit.sx, fit.sy)));

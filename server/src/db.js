@@ -10,6 +10,7 @@ import path from 'node:path';
 import fs from 'node:fs';
 import { AsyncLocalStorage } from 'node:async_hooks';
 import { config, usingPostgres } from './config.js';
+import { onlyOne } from './lib/onlyOne.js';
 
 let backend;
 
@@ -40,6 +41,16 @@ if (usingPostgres) {
   const { PGlite } = await import('@electric-sql/pglite');
   const dir = config.databaseUrl === 'memory' ? undefined : path.join(config.dataDir, 'db');
   if (dir) fs.mkdirSync(dir, { recursive: true });
+  if (dir) {
+    try {
+      await onlyOne(dir);
+    } catch (e) {
+      if (e.code !== 'IN_USE') throw e;
+      console.error('\nPrintHub is already running in another window. Use that one, or close it first (Ctrl+C) and try again.');
+      console.error('Nothing was changed.\n');
+      process.exit(1);
+    }
+  }
   const db = await PGlite.create(dir);
   // The built-in database has ONE connection. A transaction keeps it to itself until it
   // ends; everything else waits its turn. Queries made from inside a transaction (even

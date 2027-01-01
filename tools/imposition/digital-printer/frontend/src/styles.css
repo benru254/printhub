@@ -845,3 +845,49 @@ details.sum-card:not(.card) { margin-top: 12px; }
 .price-lines li > :last-child { flex: none; white-space: nowrap; }
 .staff-list > *, .svc, .svc > * { min-width: 0; }
 .price-field .select { min-width: 0; flex: 0 1 60%; width: 60%; }
+
+/* ---------- Part 13: front and back, pages, sheet, accounts, delivery ---------- */
+.design-preview { display: grid; gap: 12px; margin-top: 12px; }
+.finished-pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(130px, 1fr)); gap: 12px; }
+.finished-pair.finished-wide { grid-template-columns: 1fr; }
+@media (min-width: 560px) { .finished-pair.finished-wide { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); } }
+.finished-card { margin: 0; display: grid; justify-items: center; gap: 6px; padding: 12px; border-radius: 12px; background: var(--panel-2); color: var(--text); border: 1px solid var(--line); }
+.finished-card canvas { display: block; max-width: 100%; background: #ffffff; box-shadow: 0 3px 12px rgba(0, 0, 0, 0.45); }
+.finished-card figcaption { font-size: 13px; color: var(--muted); background: transparent; }
+.pages-picker { display: grid; gap: 8px; }
+.pages-found { display: flex; justify-content: space-between; gap: 10px; align-items: baseline; color: var(--text); background: transparent; }
+.pages-found .link-btn { flex: none; }
+.page-grid, .design-tabs { display: flex; gap: 8px; overflow-x: auto; padding: 2px 2px 8px; }
+.page-grid { flex-wrap: wrap; overflow-x: visible; }
+.page-pick, .design-tab { flex: none; display: grid; justify-items: center; gap: 4px; padding: 5px; border-radius: 10px; cursor: pointer; border: 1px solid var(--line); background: var(--bg); color: var(--text); font: inherit; font-size: 13px; }
+.page-pick img, .design-tab img { display: block; width: 74px; height: 52px; object-fit: contain; background: #ffffff; border-radius: 4px; }
+.page-pick-on, .design-tab-on { border-color: var(--accent); box-shadow: inset 0 0 0 1px var(--accent); background: var(--panel-2); color: var(--accent); font-weight: 700; }
+.name-label { display: flex; align-items: center; gap: 8px; }
+.name-label img { width: 48px; height: 34px; object-fit: contain; background: #ffffff; border-radius: 3px; flex: none; }
+.sheet-view { display: grid; gap: 10px; }
+.help { margin: 8px 0 0; }
+.help > summary { cursor: pointer; color: var(--accent); background: transparent; font-size: 14px; list-style: none; }
+.help > summary::-webkit-details-marker { display: none; }
+.help > div { margin-top: 8px; padding: 10px 12px; border-radius: 10px; background: var(--info-bg); color: var(--info-ink); border: 1px solid var(--info-line); font-size: 14px; line-height: 1.45; }
+.help p { margin: 0 0 6px; color: inherit; background: transparent; }
+.help p:last-child { margin: 0; }
+.place-box { display: grid; gap: 8px; margin-top: 10px; }
+.place-ok { display: flex; justify-content: space-between; gap: 10px; align-items: center; padding: 10px 12px; border-radius: 10px; background: var(--good-bg, var(--panel-2)); color: var(--good); border: 1px solid var(--good); }
+.pin-input { letter-spacing: 10px; font-size: 24px; text-align: center; max-width: 180px; }
+.my-order-pic { width: 84px; height: 60px; object-fit: contain; background: #ffffff; border-radius: 6px; flex: none; }
+.my-order-row { display: flex; gap: 12px; align-items: flex-start; }
+.my-order-row > :last-child { flex: 1 1 auto; min-width: 0; }
+.hours-row { display: grid; grid-template-columns: 52px auto minmax(0, 1fr) auto minmax(0, 1fr); gap: 8px; align-items: center; margin-top: 6px; color: var(--text); background: transparent; }
+.hours-row .num { width: 100%; }
+.reset-code { font-size: 30px; font-weight: 800; letter-spacing: 6px; color: var(--accent); background: transparent; margin: 8px 0; }
+.name-on { font-weight: 700; }
+.run-note { margin: 8px 0; }
+.speed-grid { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 8px; margin-top: 8px; }
+.speed-grid label { display: grid; gap: 4px; font-size: 13px; color: var(--muted); background: transparent; align-content: end; }
+.speed-grid .num { width: 100%; }
+.my-order-text { display: grid; gap: 4px; min-width: 0; flex: 1; }
+.hours-row { display: grid; grid-template-columns: 40px 52px minmax(0, 1fr) 10px minmax(0, 1fr); gap: 6px; align-items: center; }
+.hours-row .num { width: 100%; min-width: 0; padding: 8px 6px; font-size: 14px; }
+.hours-row .hint { grid-column: 3 / -1; margin: 0; }
+.hours-row input::-webkit-calendar-picker-indicator { display: none; }
+.num.pin-input { width: 190px; max-width: 100%; }

@@ -1,8 +1,17 @@
 import { formatMoney } from '@engine';
 import PayBox from '../components/PayBox.jsx';
-import { trackHref, trackUrl } from '../lib/customer.js';
+import { customer, trackHref, trackUrl } from '../lib/customer.js';
+import PinCard from '../components/PinCard.jsx';
 import { waLink } from '../lib/whatsapp.js';
-import { dayText, unitText } from '../lib/days.js';
+import { unitText } from '../lib/days.js';
+import { dayName, shopClock, wallTime } from '@engine';
+
+// "tomorrow by 18:00", on the shop's clock
+function readyText(iso, shop) {
+  const { tz } = shopClock(shop);
+  const { min } = wallTime(iso, tz);
+  return `${dayName(iso, new Date(), tz)} by ${String(Math.floor(min / 60)).padStart(2, '0')}:${String(min % 60).padStart(2, '0')}`;
+}
 
 // After "Send order": the code, what happens next, how to pay. One clear next step.
 //   sent = the server's answer { code, key, dueAt, estimate, id? }   counter = staff typed it in
@@ -27,7 +36,7 @@ export default function OrderDone({ sent, product, quantity, artwork, delivery, 
           {product.name} · {quantity.toLocaleString('en-KE')} {unitText(product.unit, quantity)}
           {total > 0 && <> · <strong>{formatMoney(total, currency)}</strong></>}
         </p>
-        {sent.dueAt && <p className="hint">Ready {dayText(sent.dueAt)}{total > 0 ? ' · the shop confirms the final price after checking your design' : ''}</p>}
+        {sent.dueAt && <p className="hint">Ready {readyText(sent.dueAt, s)}{total > 0 ? ' · the shop confirms the final price after checking your design' : ''}</p>}
         {!total && <p className="hint">The shop will send you the price.</p>}
       </div>
 
@@ -53,6 +62,8 @@ export default function OrderDone({ sent, product, quantity, artwork, delivery, 
           />
         </div>
       )}
+
+      {!counter && !sent.hasPin && !customer.hasPin() && <PinCard onLogin={() => { window.location.hash = '#/orders'; }} />}
 
       <div className="dialog-actions">
         {counter ? (

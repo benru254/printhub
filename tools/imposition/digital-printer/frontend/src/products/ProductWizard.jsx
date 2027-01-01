@@ -1,23 +1,41 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
   cleanChoice, priceProduct, priceLadder, pricingContext, depositFor, checkArtwork, readPdfGeometry, formatMoney,
-  readyDate, findMaterial, FINISHING, edgeOptions, productEdges, EDGES,
+  findMaterial, FINISHING, edgeOptions, guessPages, artFor, planCards, productRecipe, CARD_DEFAULTS, speedClosed, productEdges, EDGES,
   laminateChoices, findLaminate, servicesFor, SERVICE_UNITS,
 } from '@engine';
 import { api, staffToken } from '../lib/api.js';
 import { loadFiles } from '../lib/loadFiles.js';
 import { customer, rememberOrder } from '../lib/customer.js';
-import { dayText, unitText } from '../lib/days.js';
+import { unitText } from '../lib/days.js';
+import { readPages, pictureOf, MAX_READ_PAGES } from '../lib/readPages.js';
+import { drawPiece } from '../tools/cards/drawPiece.js';
 import ProductIcon from './ProductIcon.jsx';
 import QuantityPicker, { SamePriceHint } from './QuantityPicker.jsx';
 import ArtworkPicker from './ArtworkPicker.jsx';
 import OrderDone from './OrderDone.jsx';
 import { Choice, RowChoice, SizePicker } from './wizardParts.jsx';
 import NamesPicker from './NamesPicker.jsx';
-import { canTouch, MAX_CHECKED_PAGES } from './artEdges.js';
+import { readEdges } from './artEdges.js';
+import DesignPreview from './DesignPreview.jsx';
+import WhenWhere from './WhenWhere.jsx';
+import Help from './Help.jsx';
 
 const newKey = () => (crypto.randomUUID ? crypto.randomUUID() : `${Date.now()}-${Math.random().toString(36).slice(2)}-${Math.random().toString(36).slice(2)}`);
 const PARTS = { 1: 'Single sheets', 2: 'Duplicate (2 copies)', 3: 'Triplicate (3 copies)' };
+
+// A small picture of the finished front, so people recognise the order later.
+function orderPicture(plan, file) {
+  if (!plan) return file.pictures[0] || null;
+  const { out, art } = plan;
+  const k = 320 / Math.max(out.w, out.h);
+  const c = document.createElement('canvas');
+  c.width = Math.max(1, Math.round(out.w * k));
+  c.height = Math.max(1, Math.round(out.h * k));
+  const front = plan.designs ? art[plan.designs[0].front] : art[0];
+  drawPiece(c.getContext('2d'), file.renders[front.page.index], front.fit, front.page, 0, 0, k);
+  return c.toDataURL('image/jpeg', 0.72);
+}
 
 // ORDERING A PRODUCT, on one screen: size, how many (with prices), a few options, the
 // design, when, and who. The price at the bottom is worked out by the same code the
@@ -31,12 +49,17 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
 
   const [choice, setChoice] = useState(() => cleanChoice(product, (start && start.choice) || {}));
   const [artwork, setArtwork] = useState('upload');
-  const [file, setFile] = useState(null); // { loaded, geometry, renders, thumb, name, pages }
+  const [file, setFile] = useState(null); // { loaded, geometry, renders, pictures, thumb, name, pages, reading?, art? }
+  const [reading, setReading] = useState(''); // "page 5 of 40" while a big file is read
   const [fileBusy, setFileBusy] = useState(false);
   const [fileError, setFileError] = useState('');
   const [speed, setSpeed] = useState('standard');
-  const [delivery, setDelivery] = useState('collect');
-  const [address, setAddress] = useState('');
+  // Where it goes; the last delivery of this customer is filled in.
+  const [to, setTo] = useState(() => {
+    const last = counter ? null : customer.place();
+    return { delivery: 'collect', area: last ? last.areaId || '' : '', address: last ? last.address || '' : '', place: last ? last.place || null : null };
+  });
+  const { delivery } = to;
   const [who, setWho] = useState(() => (counter ? { name: '', phone: '' } : customer.get()));
   const [notes, setNotes] = useState('');
   const [matches, setMatches] = useState([]); // counter: customers the shop already knows
@@ -47,8 +70,8 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
   const refs = { design: useRef(null), who: useRef(null), deliver: useRef(null) };
 
   const set = (patch) => setChoice((c) => cleanChoice(product, { ...c, ...patch }));
-  const extras = { artwork, speed, delivery };
-  const quote = useMemo(() => priceProduct(product, choice, ctx, extras), [product, choice, ctx, artwork, speed, delivery]); // eslint-disable-line react-hooks/exhaustive-deps
+  const extras = { artwork, speed, delivery, area: to.area || 'other' };
+  const quote = useMemo(() => priceProduct(product, choice, ctx, extras), [product, choice, ctx, artwork, speed, delivery, to.area]); // eslint-disable-line react-hooks/exhaustive-deps
   const ladder = useMemo(() => priceLadder(product, choice, ctx), [product, choice, ctx]);
   // Edges this shop can really print at this size, each with its own price (a white border fits more on a sheet).
   const edges = useMemo(
@@ -66,25 +89,64 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
   const services = servicesFor(product, pl);
   const films = laminateChoices(product, pl);
 
+  // Flat prints (cards, flyers...): the file tells how many designs there are and which page is the back.
+  const flat = product.kind === 'sheet' && product.cut !== 'contour';
+  const offersBoth = (product.sides || []).includes(2);
+  const ownArt = flat && artwork === 'upload' && file && file.art ? file.art : null;
+  const edgeInfo = useMemo(() => {
+    if (!ownArt) return null;
+    try {
+      return readEdges(file.geometry, file.renders, ownArt.map((a) => [a[0], choice.sides === 2 ? a[1] : null]), { w: choice.w, h: choice.h });
+    } catch {
+      return { touch: false, ink: true }; // could not look: leave space, which is always safe
+    }
+  }, [ownArt, file, choice.w, choice.h, choice.sides]);
+  // The same plan the operator's tool makes from this order, so the preview is what gets printed.
+  const plan = useMemo(() => {
+    if (!ownArt || !quote.choice.art || quote.onRequest) return null;
+    const { base } = productRecipe(product, quote.choice, quote);
+    return planCards({
+      geometry: file.geometry, printer: ctx.printer, customSheets: ctx.customSheets, inkTouches: edgeInfo.ink, inkNear: edgeInfo.ink,
+      base: { ...CARD_DEFAULTS, orientation: ctx.printer.orientation, ...base },
+    });
+  }, [ownArt, file, product, quote, ctx, edgeInfo]);
+
+  // Use a way of reading the pages: sets the designs, their backs, and one side or both.
+  function readAs(f, how, art = artFor(how.mode, f.renders.length, how.back ?? undefined)) {
+    const each = product.minQty || product.quantities[0];
+    const both = offersBoth && art.some((a) => a[1] !== null);
+    setFile({ ...f, reading: how, art });
+    setChoice((c) => cleanChoice(product, {
+      ...c, art, designs: undefined,
+      sides: both ? 2 : 1,
+      split: art.length > 1 ? (c.split && c.split.length === art.length ? c.split : art.map(() => each)) : undefined,
+      quantity: art.length > 1 ? undefined : c.split ? c.split[0] : c.quantity,
+    }));
+  }
+
+  // A faster option can close while the customer is typing: back to the normal time.
+  useEffect(() => {
+    if (speed === 'standard') return undefined;
+    const look = () => {
+      const s = (quote.speeds || []).find((x) => x.id === speed);
+      if (!s || speedClosed(s, new Date(), shop.shop)) setSpeed('standard');
+    };
+    look();
+    const t = setInterval(look, 30000);
+    return () => clearInterval(t);
+  }, [speed, quote, shop.shop]);
+
   // The design decides if the pieces can touch on the sheet (one edge colour) or need space.
   useEffect(() => {
     if (!product.touch) return;
-    let touch = true;
-    if (file && artwork === 'upload' && file.renders.length) {
-      try {
-        touch = canTouch(file.geometry, file.renders, { w: choice.w, h: choice.h });
-      } catch {
-        touch = false; // could not look: leave space, which is always safe
-      }
-    }
+    const touch = edgeInfo ? edgeInfo.touch : true;
     setChoice((c) => (c.touch === touch ? c : cleanChoice(product, { ...c, touch })));
-  }, [product, file, artwork, choice.w, choice.h, choice.edge]); // eslint-disable-line react-hooks/exhaustive-deps
+  }, [product, edgeInfo, choice.edge]); // eslint-disable-line react-hooks/exhaustive-deps
   const check = useMemo(
     () => (file && artwork === 'upload' ? checkArtwork({ product, choice, geometry: file.geometry, imageInfo: file.loaded.imageInfo }) : null),
     [file, artwork, product, choice]
   );
   const deposit = depositFor(quote.total, shop.shop.pay && shop.shop.pay.depositPct, pl);
-  const closed = shop.shop.closedDays;
   const designFee = product.designFee !== undefined ? product.designFee : pl.design.fee;
 
   // Counter: as staff type the name or number, offer the customers the shop already has.
@@ -113,34 +175,35 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
     try {
       const loaded = await loadFiles(files);
       const geometry = await readPdfGeometry(loaded.bytes);
-      // A small picture of page 1, so the customer sees they picked the right file.
-      let thumb = null;
-      const renders = [];
+      let read = { renders: [], pictures: [], looks: [] };
       try {
-        const { openPdf } = await import('../lib/pdfRender.js');
-        const pdf = await openPdf(loaded.bytes);
-        const look = product.touch ? Math.min(geometry.pageCount, MAX_CHECKED_PAGES) : 1;
-        for (let i = 0; i < look; i++) renders.push(await pdf.render(i, 700));
-        thumb = renders[0].canvas.toDataURL('image/jpeg', 0.8);
-        pdf.destroy();
+        read = await readPages(loaded.bytes, flat ? geometry.pageCount : 1, (n, of) => of > 4 && setReading(`Reading page ${n} of ${of}…`));
       } catch {
         // no preview: the file is still fine to send
       }
-      setFile({ loaded, geometry, renders, thumb, name: loaded.name, pages: geometry.pageCount });
+      const f = { loaded, geometry, renders: read.renders, pictures: read.pictures, thumb: read.renders[0] ? pictureOf(read.renders[0].canvas, 600, 0.8) : null, name: loaded.name, pages: geometry.pageCount };
       setProblem(null);
-      // What the file tells us: a front and a back, or how many pages the booklet has.
+      // What the file tells us: its size, and how many pages the booklet has.
       const found = checkArtwork({ product, choice, geometry, imageInfo: loaded.imageInfo }).suggest;
-      if (artwork === 'upload' && (found.size || found.sides || found.pages)) set(found);
+      if (artwork === 'upload' && (found.size || found.pages)) set({ ...(found.size ? { size: found.size } : {}), ...(found.pages ? { pages: found.pages } : {}) });
+      // Which page is a front and which is the back.
+      if (flat && read.renders.length) {
+        const how = guessPages(read.looks, offersBoth);
+        if (artwork === 'upload') readAs(f, { mode: how.mode, back: how.back, sure: how.sure });
+        else setFile({ ...f, reading: { mode: how.mode, back: how.back, sure: how.sure }, art: how.art });
+      } else setFile(f);
     } catch (e) {
       setFileError(e.message || 'This file could not be read.');
     } finally {
       setFileBusy(false);
+      setReading('');
     }
   }
 
   function missing() {
     if (artwork === 'upload' && !file) return { where: 'design', text: 'Add your design, or choose “Design it for me” or “I’ll send it later”.' };
-    if (delivery === 'deliver' && address.trim().length < 3) return { where: 'deliver', text: 'Tell us where to deliver it.' };
+    if (delivery === 'deliver' && !to.area) return { where: 'deliver', text: 'Choose your area.' };
+    if (delivery === 'deliver' && to.address.trim().length < 3 && !to.place) return { where: 'deliver', text: 'Tell us where to deliver it.' };
     if (who.name.trim().length < 2) return { where: 'who', text: counter ? 'Enter the customer’s name.' : 'Enter your name.' };
     if (who.phone.replace(/\D/g, '').length < 9) return { where: 'who', text: counter ? 'Enter the customer’s phone number.' : 'Enter your phone number, e.g. 0712 345 678.' };
     return null;
@@ -160,15 +223,23 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
       f.append('name', who.name);
       f.append('phone', who.phone);
       f.append('notes', notes);
-      f.append('product', JSON.stringify({ id: product.id, choice, speed }));
+      // The page list only belongs to a file that is really sent with this order.
+      f.append('product', JSON.stringify({ id: product.id, choice: ownArt ? choice : { ...choice, art: undefined }, speed }));
       f.append('artwork', artwork);
       f.append('delivery', delivery);
-      f.append('address', address);
+      if (delivery === 'deliver') {
+        f.append('area', to.area);
+        f.append('address', to.address);
+        if (to.place) f.append('place', JSON.stringify(to.place));
+      }
+      const small = artwork === 'upload' ? orderPicture(plan, file) : null;
+      if (small) f.append('thumb', small);
       f.append('clientKey', key.current);
       if (file && artwork !== 'later') f.append('file', new Blob([file.loaded.bytes], { type: 'application/pdf' }), `${file.name}.pdf`);
       const r = await api('/orders', { method: 'POST', form: f, auth: counter, customer: !counter });
       if (!counter) {
         customer.set(who);
+        if (delivery === 'deliver') customer.setPlace({ address: to.address, areaId: to.area, place: to.place });
         rememberOrder(r, product.name);
       }
       key.current = newKey();
@@ -186,8 +257,6 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
   }
 
   const paperOf = (id) => pl.papers.find((p) => p.id === id) || { name: id };
-  const standardDay = dayText(readyDate(new Date(), quote.standardDays ?? quote.days, closed));
-  const expressDay = quote.express.offered ? dayText(readyDate(new Date(), quote.express.days, closed)) : '';
   const hasOptions = product.kind !== 'area'
     ? productEdges(product).length > 1 || product.papers.length > 1 || (product.sides || []).length > 1 || (product.colours || []).length > 1 || films.length > 1 || product.kind !== 'sheet'
     : product.materials.length > 1 || (product.finishing || []).length > 0;
@@ -207,6 +276,7 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
       <section className="card">
         <h2 className="step-title">Size</h2>
         <SizePicker product={product} choice={choice} onChange={set} />
+        <Help about="size" product={product} />
       </section>
 
       <section className="card">
@@ -216,8 +286,15 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
         {product.kind === 'sheet' && product.cut === 'guillotine' && (
           <NamesPicker split={choice.split || null} quantity={choice.quantity} start={product.minQty || product.quantities[0]} unit={product.unit}
             note={pl.cutting.perArtwork > 0 ? `Each different design is cut on its own (${formatMoney(pl.cutting.perArtwork, currency)} each).` : ''}
-            onChange={(split, left) => (split ? set({ split, quantity: undefined }) : set({ split: undefined, designs: undefined, quantity: left }))} />
+            pictures={ownArt && file.pictures.length ? ownArt.map((a) => file.pictures[a[0]]) : null} fixed={!!ownArt}
+            onChange={(split, left, gone) => {
+              // Leaving out a design leaves out its page as well.
+              const art = ownArt && gone !== undefined ? ownArt.filter((_, i) => i !== gone) : ownArt || undefined;
+              if (ownArt && gone !== undefined) setFile({ ...file, art });
+              set(split ? { split, quantity: undefined, art } : { split: undefined, designs: undefined, quantity: left, art });
+            }} />
         )}
+        <Help about="quantity" product={product} />
         {quote.route === 'offset' && <p className="hint">Big runs are printed on our offset press: a much lower price each, {pl.offset.extraDays} more working days.</p>}
       </section>
 
@@ -276,6 +353,7 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
                         : 'The colour runs right up to the cut edge. The printer needs spare space around each one, so fewer fit on a sheet.'}</p>
                 </>
               )}
+              {edges.length > 1 && <Help about="edge" product={product} />}
               {edges.length === 1 && edge === 'border' && productEdges(product).includes('full') && (
                 <p className="hint">This size is printed with a thin white border: it is as big as our sheet, and the printer cannot print the very edge of the paper.</p>
               )}
@@ -284,14 +362,15 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
                   <div className="field-label spaced">Paper</div>
                   <RowChoice label="Paper" value={choice.paper} onChange={(paper) => set({ paper })}
                     options={product.papers.filter((id) => pl.papers.some((p) => p.id === id) || id === choice.paper).map((id) => ({ value: id, label: paperOf(id).name, note: paperOf(id).note, price: more({ paper: id }) }))} />
+                  <Help about="paper" product={product} />
                 </>
               )}
               {(product.sides || []).length > 1 && (
                 <>
                   <div className="field-label spaced">Printed on</div>
-                  <Choice label="Printed sides" columns={2} value={choice.sides} onChange={(sides) => set({ sides })}
+                  <Choice label="Printed sides" columns={2} value={choice.sides} onChange={(sides) => set({ sides, art: ownArt || undefined })}
                     options={[{ value: 1, label: 'One side' }, { value: 2, label: 'Both sides' }].filter((o) => product.sides.includes(o.value)).map((o) => ({ ...o, sub: more({ sides: o.value }) }))} />
-                  {file && artwork === 'upload' && <p className="hint">Your file has {file.pages} {file.pages === 1 ? 'page' : 'pages'}{file.pages === 2 && choice.sides === 2 ? ': a front and a back.' : '.'}</p>}
+                  <Help about="sides" product={product} />
                 </>
               )}
               {(product.colours || []).length > 1 && (
@@ -305,6 +384,7 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
                   <div className="field-label spaced">Lamination <small className="hint inline-hint">a thin film that protects and feels smooth</small></div>
                   <RowChoice label="Lamination" shown={4} value={choice.laminate} onChange={(laminate) => set({ laminate })}
                     options={films.map((l) => ({ value: l, label: l === 'none' ? 'None' : findLaminate(pl, l).name, note: l === 'none' ? '' : findLaminate(pl, l).note, price: more({ laminate: l }) }))} />
+                  <Help about="laminate" product={product} />
                   {choice.laminate !== 'none' && product.kind === 'sheet' && (choice.sides === 1 ? (
                     <div className="spaced">
                       <Choice label="Laminated sides" columns={2} value={choice.laminateSides || 1} onChange={(laminateSides) => set({ laminateSides })}
@@ -342,54 +422,35 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
         <h2 className="step-title">Your design</h2>
         <ArtworkPicker
           artwork={artwork}
-          onArtwork={(a) => { setArtwork(a); setProblem(null); }}
+          onArtwork={(a) => {
+            setArtwork(a);
+            setProblem(null);
+            if (a === 'upload' && file && file.art) readAs(file, file.reading, file.art);
+          }}
           file={file}
           check={check}
           busy={fileBusy}
+          reading={reading}
+          bare={!!plan}
           error={fileError}
           onFiles={pick}
-          onRemove={() => setFile(null)}
+          onRemove={() => { setFile(null); set({ art: undefined }); }}
           designFee={designFee}
           currency={currency}
         />
+        {plan && (
+          <DesignPreview file={file} reading={file.reading} art={ownArt.map((a) => [a[0], choice.sides === 2 ? a[1] : null])} plan={plan} offersBoth={offersBoth} both={choice.sides === 2} unit={product.unit}
+            onReading={(how) => readAs(file, how)}
+            onSwap={() => readAs(file, file.reading, ownArt.map(([x, y]) => (y === null ? [x, y] : [y, x])))} />
+        )}
+        {file && file.pages > MAX_READ_PAGES && flat && <p className="note-warn">We read the first {MAX_READ_PAGES} pages. Please send the others as another order.</p>}
+        <Help about="design" product={product} />
         {problem && problem.where === 'design' && <p className="error">{problem.text}</p>}
       </section>
 
       <section className="card" ref={refs.deliver}>
         <h2 className="step-title">When and where</h2>
-        <div className="art-options two" role="radiogroup" aria-label="How fast">
-          <button type="button" role="radio" aria-checked={speed === 'standard' || !quote.express.offered} className={`art-option ${speed === 'standard' || !quote.express.offered ? 'art-on' : ''}`} onClick={() => setSpeed('standard')}>
-            <span className="art-title">Ready {standardDay}</span>
-            <span className="art-sub">normal price</span>
-          </button>
-          {quote.express.offered && (
-            <button type="button" role="radio" aria-checked={speed === 'express'} className={`art-option ${speed === 'express' ? 'art-on' : ''}`} onClick={() => setSpeed('express')}>
-              <span className="art-title">Express: {expressDay}</span>
-              <span className="art-sub">+ {formatMoney(quote.express.amount, currency)}</span>
-            </button>
-          )}
-        </div>
-        {pl.delivery.enabled && (
-          <>
-            <div className="art-options two spaced" role="radiogroup" aria-label="Collect or deliver">
-              <button type="button" role="radio" aria-checked={delivery === 'collect'} className={`art-option ${delivery === 'collect' ? 'art-on' : ''}`} onClick={() => setDelivery('collect')}>
-                <span className="art-title">I’ll collect</span>
-                <span className="art-sub">{shop.shop.address || 'at the shop'}</span>
-              </button>
-              <button type="button" role="radio" aria-checked={delivery === 'deliver'} className={`art-option ${delivery === 'deliver' ? 'art-on' : ''}`} onClick={() => setDelivery('deliver')}>
-                <span className="art-title">Deliver to me</span>
-                <span className="art-sub">+ {formatMoney(pl.delivery.fee, currency)}{pl.delivery.note ? ` · ${pl.delivery.note}` : ''}</span>
-              </button>
-            </div>
-            {delivery === 'deliver' && (
-              <>
-                <label className="field-label spaced" htmlFor="wz-address">Where to?</label>
-                <input id="wz-address" className="num wide-select" placeholder="Building, street, a landmark" maxLength={300} value={address} onChange={(e) => setAddress(e.target.value)} />
-                {problem && problem.where === 'deliver' && <p className="error">{problem.text}</p>}
-              </>
-            )}
-          </>
-        )}
+        <WhenWhere quote={quote} pl={pl} shop={shop.shop} speed={quote.speed} onSpeed={setSpeed} to={to} onTo={(patch) => { setTo({ ...to, ...patch }); setProblem(null); }} problem={problem && problem.where === 'deliver' ? problem.text : ''} />
       </section>
 
       <section className="card" ref={refs.who}>
@@ -398,7 +459,7 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
         <input id="wz-name" className="num wide-select" autoComplete={counter ? 'off' : 'name'} value={who.name} onChange={(e) => setWho({ ...who, name: e.target.value })} />
         <label className="field-label spaced" htmlFor="wz-phone">Phone number</label>
         <input id="wz-phone" className="num wide-select" type="tel" inputMode="tel" autoComplete={counter ? 'off' : 'tel'} placeholder="0712 345 678" value={who.phone} onChange={(e) => setWho({ ...who, phone: e.target.value })} />
-        {!counter && <p className="hint">No password. We use your number to tell you when the proof and the order are ready.</p>}
+        {!counter && <p className="hint">We use your number to tell you when the proof and the order are ready. After ordering you can choose a PIN, to see your orders on any phone.</p>}
         {matches.length > 0 && (
           <div className="my-orders">
             {matches.map((c) => (
@@ -437,6 +498,7 @@ export default function ProductWizard({ product, shop, start, onBack, onHome }) 
           <div className="order-bar-price">
             <span className="hint">{choice.quantity.toLocaleString('en-KE')} {unitText(product.unit, choice.quantity)}</span>
             <strong>{quote.total > 0 ? formatMoney(quote.total, currency) : 'Price from the shop'}</strong>
+            {quote.deliveryAsk && <span className="hint">+ delivery, the shop tells you</span>}
             {deposit > 0 && deposit < quote.total && <span className="hint">{formatMoney(deposit, currency)} deposit to start</span>}
           </div>
           <button type="button" className="primary slim" onClick={send} disabled={sending || fileBusy}>{sending ? 'Sending…' : counter ? 'Save order' : 'Send order'}</button>

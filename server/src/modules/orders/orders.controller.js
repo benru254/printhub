@@ -32,6 +32,13 @@ export async function proofFile(req, res) {
   res.sendFile(f.full);
 }
 
+// The small picture of the finished front, for lists ("my orders", the shop's board).
+export async function picture(req, res) {
+  res.setHeader('Content-Type', 'image/jpeg');
+  res.setHeader('Cache-Control', 'private, max-age=86400');
+  res.send(await orders.trackPicture(req.params.code, access(req)));
+}
+
 export async function answerProof(req, res) {
   res.json({ order: await orders.answerProof(req.params.code, access(req), req.body || {}) });
 }
@@ -60,9 +67,6 @@ export async function myOrders(req, res) {
   res.json(await orders.accountOrders(req.account || null, (req.body || {}).keys));
 }
 
-export async function customerLogin(req, res) {
-  res.json(await orders.customerLogin(req.body || {}));
-}
 
 export function statuses(_req, res) {
   res.json({ statuses: orders.STATUS_TEXT });

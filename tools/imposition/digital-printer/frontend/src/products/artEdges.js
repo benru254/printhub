@@ -1,14 +1,14 @@
-// Looks at the pictures of the customer's pages at the finished size: is the edge of each one a
-// single colour? Then pieces can touch on the sheet, more fit, and the price is lower.
-import { computeArtFit, oneColourEdge } from '@engine';
+// Looks at the customer's pages at the finished size: does colour reach the edge, and is that
+// edge ONE colour? Then pieces can touch on the sheet, more fit, and the price is lower.
+import { computeArtFit, oneColourEdge, edgeInk } from '@engine';
 import { drawPiece } from '../tools/cards/drawPiece.js';
 
-export const MAX_CHECKED_PAGES = 12;
-
-// renders[i] = picture of page i.  Returns true (they can touch) or false.
-export function canTouch(geometry, renders, { w, h }) {
-  const colours = [];
-  for (let i = 0; i < Math.min(geometry.pages.length, renders.length); i++) {
+// renders[i] = picture of page i.   art = [[front, back], ...]
+// Returns { touch, ink }: touch = the pieces may touch, ink = colour reaches an edge somewhere.
+export function readEdges(geometry, renders, art, { w, h }) {
+  const seen = new Map();
+  const edgeOf = (i) => {
+    if (seen.has(i)) return seen.get(i);
     const page = geometry.pages[i];
     const fit = computeArtFit({ srcW: page.trimMm.w, srcH: page.trimMm.h, srcBleed: page.bleedMm, outW: w, outH: h, mode: 'fill' });
     const k = Math.min(8, 700 / Math.max(w, h));
@@ -17,13 +17,18 @@ export function canTouch(geometry, renders, { w, h }) {
     canvas.height = Math.max(8, Math.round(h * k));
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     drawPiece(ctx, renders[i], fit, page, 0, 0, k);
-    const { data } = ctx.getImageData(0, 0, canvas.width, canvas.height);
-    const edge = oneColourEdge({ data, width: canvas.width, height: canvas.height, pxPerMm: k });
-    if (!edge.one) return false;
-    colours.push(edge.colour);
-  }
-  // A front and a back are on different sides of the paper, so they may differ. With more pages
-  // (several names) different designs lie next to each other: then all must have the same edge.
-  if (colours.length <= 2) return true;
-  return colours.every((c) => c.every((v, k) => Math.abs(v - colours[0][k]) <= 24));
+    const shot = { data: ctx.getImageData(0, 0, canvas.width, canvas.height).data, width: canvas.width, height: canvas.height, pxPerMm: k };
+    const out = { ...oneColourEdge(shot), ink: edgeInk(shot).touches };
+    seen.set(i, out);
+    return out;
+  };
+  // Fronts lie next to fronts and backs next to backs: each side needs one colour of its own.
+  const same = (list) => {
+    const edges = [...new Set(list)].map(edgeOf);
+    return edges.every((e) => e.one && e.colour.every((v, k) => Math.abs(v - edges[0].colour[k]) <= 24));
+  };
+  const fronts = art.map((a) => a[0]);
+  const backs = art.map((a) => a[1]).filter((i) => i !== null && i !== undefined);
+  const touch = same(fronts) && (!backs.length || same(backs));
+  return { touch, ink: [...fronts, ...backs].some((i) => edgeOf(i).ink) };
 }

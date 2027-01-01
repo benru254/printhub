@@ -8,6 +8,7 @@ import { errorHandler, notFound } from './lib/errors.js';
 import { authRoutes } from './modules/auth/auth.routes.js';
 import { staffRoutes } from './modules/staff/staff.routes.js';
 import { customerRoutes } from './modules/customers/customers.routes.js';
+import { accountRoutes } from './modules/accounts/accounts.routes.js';
 import { orderRoutes } from './modules/orders/orders.routes.js';
 import { fileRoutes } from './modules/files/files.routes.js';
 import { shopRoutes } from './modules/shop/shop.routes.js';
@@ -53,6 +54,7 @@ export function createApp() {
   });
   api.use(authRoutes);
   api.use(staffRoutes);
+  api.use(accountRoutes);
   api.use(customerRoutes);
   api.use(shopRoutes);
   api.use(moneyRoutes); // /orders/:id/price, /orders/:id/payments

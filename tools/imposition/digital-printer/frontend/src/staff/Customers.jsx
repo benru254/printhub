@@ -67,6 +67,50 @@ export function CustomerList({ shop, onOpen }) {
   );
 }
 
+// The customer's own login: made by them with a PIN. The shop confirms it is really them
+// (after a call to this number) and helps when the PIN is forgotten.
+function AccountCard({ customer: c, onChange }) {
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const [code, setCode] = useState('');
+  const a = c.account || {};
+  async function act(what) {
+    setBusy(true);
+    setError('');
+    try {
+      const r = await api(`/customers/${c.id}/account/${what}`, { method: 'POST', auth: true, json: {} });
+      setCode(r.code || '');
+      onChange(r.account);
+    } catch (e) {
+      setError(e.message);
+    } finally {
+      setBusy(false);
+    }
+  }
+  if (!a.exists) return <div className="card"><div className="field-label">Customer’s account</div><p className="hint">No PIN yet. They make one on their phone under My orders.</p></div>;
+  return (
+    <div className="card">
+      <div className="field-label">Customer’s account</div>
+      <p className="hint">Has a PIN since {new Date(a.since).toLocaleDateString('en-GB', { day: 'numeric', month: 'short', year: 'numeric' })}{a.locked ? ' · locked now, too many wrong tries' : ''}.</p>
+      {a.verified ? <p className="ok-text">✓ Confirmed by the shop. Counter orders show in their account too.</p> : (
+        <p className="hint">Not confirmed: anyone can type a phone number. Call {c.phone} and ask if they made the account. Then their counter orders show there as well.</p>
+      )}
+      {code && (
+        <>
+          <p className="hint">Read this code to them on the phone. It works once, for 24 hours. They choose a new PIN under My orders → I forgot my PIN.</p>
+          <p className="reset-code">{code.slice(0, 3)} {code.slice(3)}</p>
+        </>
+      )}
+      <div className="contact-row">
+        {!a.verified && <button type="button" className="ghost-btn" disabled={busy} onClick={() => act('confirm')}>I called: it is them</button>}
+        <button type="button" className="ghost-btn" disabled={busy} onClick={() => act('reset')}>They forgot the PIN</button>
+      </div>
+      <p className="hint">Only give a code when YOU called the number above, never to someone who calls from another number.</p>
+      {error && <p className="error">{error}</p>}
+    </div>
+  );
+}
+
 export function CustomerDetail({ id, shop, onBack, onOrder }) {
   const [c, setC] = useState(null);
   const [error, setError] = useState('');
@@ -95,6 +139,7 @@ export function CustomerDetail({ id, shop, onBack, onOrder }) {
           <a className="ghost-btn" href={waLink(c.phone, restockMessage(c.name, last, shopUrl(), shop.shop.name))} target="_blank" rel="noreferrer">“Time to restock?”</a>
         </div>
       </div>
+      <AccountCard customer={c} onChange={(account) => setC({ ...c, account })} />
       <ul className="order-rows">
         {c.orders.map((o) => (
           <li key={o.id}>

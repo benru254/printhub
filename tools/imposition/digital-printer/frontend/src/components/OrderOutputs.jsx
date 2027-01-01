@@ -47,7 +47,7 @@ export default function OrderOutputs({ order, job, outputs = [], disabled, shopN
 
   const sendProof = () =>
     upload('proof', 'proof', async () => {
-      const pages = piece ? piece.sides.map((p) => p.index) : proofPages || (job.geometry.pageCount > 1 ? [0, 1] : [0]);
+      const pages = piece ? (piece.designs ? piece.art.map((a) => a.page.index) : piece.sides.map((p) => p.index)) : proofPages || (job.geometry.pageCount > 1 ? [0, 1] : [0]);
       const s = order.summary || {};
       const blob = await makeProof(job.pdf, pages, {
         piece,
@@ -60,13 +60,14 @@ export default function OrderOutputs({ order, job, outputs = [], disabled, shopN
   const link = trackUrl(order.code, order.trackKey);
   const message = shopMessages({ ...order, status: 'proof' }, link, shopName)[0];
 
-  // Several names in one order: this tool lays out one front and one back only. Saving here would
-  // print the second name on the back of the first.
-  if (order.summary && order.summary.designs > 1 && order.recipe && order.recipe.tool === 'cards') {
+  // Several names in one order: never save a sheet that leaves some of them out, or that has
+  // the second name on the back of the first.
+  const want = (order.summary && order.summary.designs) || 1;
+  const have = piece && piece.designs ? piece.designs.length : 1;
+  if (piece && want > 1 && have !== want) {
     return (
       <p className="note-warn">
-        This order has {order.summary.designs} different designs{order.summary.split ? ` (${order.summary.split.join(' + ')})` : ''}. This tool can only lay out one front and one back, so it cannot be saved from here yet.
-        Make the sheet in your imposition program, then add it to the order with “Add print-ready PDF”.
+        This order has {want} different designs{order.summary.split ? ` (${order.summary.split.join(' + ')})` : ''}, but {have === 1 ? 'one is' : `${have} are`} laid out now. Choose above under “Designs in this file” how the pages belong together. Then you can save it here.
       </p>
     );
   }

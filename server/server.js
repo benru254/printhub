@@ -46,8 +46,8 @@ server.on('error', (e) => {
   process.exit(1);
 });
 
-// Ctrl+C or a restart: finish the requests in progress, then close the database cleanly.
-for (const signal of ['SIGINT', 'SIGTERM']) {
+// Ctrl+C, a restart, or the window closed with the X (SIGHUP on Windows): finish the requests in progress, then close the database cleanly.
+for (const signal of ['SIGINT', 'SIGTERM', ...(process.platform === 'win32' ? ['SIGHUP'] : [])]) {
   process.on(signal, () => {
     server.close(async () => {
       await pool.end().catch(() => {});

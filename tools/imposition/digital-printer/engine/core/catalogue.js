@@ -93,7 +93,8 @@ export const DEFAULT_CATALOGUE = {
       sizes: [paper('A4')],
       quantities: [1, 10, 25, 50, 100], unit: 'certificates',
       papers: ['card250', 'card300'], sides: [1], laminate: ['none'],
-      edges: ['border'], cut: 'guillotine', days: 1,
+      // Forty names on forty certificates are cut as one job, not as forty.
+      edges: ['border'], cut: 'guillotine', cutOnce: true, days: 1,
     },
     {
       id: 'letterheads', name: 'Letterheads', group: 'cards', kind: 'sheet', icon: 'letterhead',
@@ -119,7 +120,7 @@ export const DEFAULT_CATALOGUE = {
       quantities: [10, 25, 50, 100, 250, 500], unit: 'booklets',
       papers: ['art130', 'bond80', 'art170'], colours: ['colour', 'mono'], laminate: ['none'],
       pages: { min: 8, max: 64, step: 4, start: 12 }, cover: true, coverPaper: 'card250',
-      days: 3,
+      days: 3, fastest: 1,
     },
     {
       id: 'books', name: 'Books & reports', group: 'books', kind: 'booklet', icon: 'book',
@@ -128,7 +129,7 @@ export const DEFAULT_CATALOGUE = {
       quantities: [1, 5, 10, 25, 50, 100], unit: 'books',
       papers: ['bond80', 'art130'], colours: ['mono', 'colour'], laminate: ['none', 'matt', 'gloss'],
       pages: { min: 40, max: 600, step: 2, start: 100 }, cover: true, coverPaper: 'card300', binding: 'glue',
-      days: 3,
+      days: 3, fastest: 1,
     },
     {
       id: 'receipt-books', name: 'Receipt & invoice books', group: 'books', kind: 'pad', icon: 'receipt', popular: true,
@@ -137,7 +138,7 @@ export const DEFAULT_CATALOGUE = {
       quantities: [5, 10, 20, 50, 100], unit: 'books',
       papers: ['ncr'], colours: ['mono', 'colour'],
       edges: ['border'], parts: [2, 3, 1], sets: [50, 100],
-      days: 3,
+      days: 3, fastest: 1,
     },
     {
       id: 'banners', name: 'Banners', group: 'large', kind: 'area', icon: 'banner', popular: true,
@@ -224,6 +225,13 @@ export function cleanChoice(product, raw = {}) {
     const designs = whole(r.designs, 1, MAX_DESIGNS, 1);
     if (designs > 1) c.designs = designs;
   }
+  // Which pages of the file are the front and the back of each design (core/artPages.js).
+  // Dropped when it does not match the number of designs: the operator then chooses.
+  const art = (Array.isArray(r.art) ? r.art.slice(0, MAX_DESIGNS + 1) : []).map((a) => (Array.isArray(a) ? a : []));
+  const page = (v) => Number.isInteger(v) && v >= 0 && v < MAX_PAGES;
+  if (art.length && art.length === (c.designs || 1) && art.every((a) => page(a[0]) && (a[1] == null || page(a[1])))) {
+    c.art = art.map((a) => [a[0], c.sides === 2 && a[1] != null ? a[1] : null]);
+  }
   // Colour to the edge: the pieces may touch when the edge is one colour all around. The check
   // of the file says false when it is not; until there is a file we expect that they can.
   if (product.touch && c.edge === 'full') c.touch = r.touch !== false;
@@ -232,7 +240,8 @@ export function cleanChoice(product, raw = {}) {
   return c;
 }
 
-export const MAX_DESIGNS = 50;
+export const MAX_DESIGNS = 100;
+const MAX_PAGES = 500;
 
 // 300 as 100 + 100 + 100, asked for 1,000 -> 334 + 333 + 333.
 function shareOut(split, total) {
@@ -338,8 +347,14 @@ export function choiceText(product, choice, priceList) {
     parts.push(`${(film ? film.name : choice.laminate).toLowerCase()} lamination${choice.sides === 1 ? (choice.laminateSides === 2 ? ' on both sides' : ' on one side') : ''}`);
   }
   for (const id of choice.services || []) parts.push(((priceList.services || []).find((x) => x.id === id) || { name: id }).name.toLowerCase());
-  if (choice.designs > 1) parts.push(`${choice.designs} different designs${choice.split ? ` (${choice.split.join(' + ')})` : ''}`);
+  if (choice.designs > 1) parts.push(`${choice.designs} different designs${choice.split ? ` (${shortSplit(choice.split)})` : ''}`);
   return parts.join(' · ');
+}
+
+// [100, 100, 200] -> "100 + 100 + 200";  forty times 1 -> "40 × 1"
+export function shortSplit(split) {
+  if (split.length > 3 && split.every((n) => n === split[0])) return `${split.length} × ${split[0]}`;
+  return split.length > 8 ? `${split.slice(0, 7).join(' + ')} + …` : split.join(' + ');
 }
 
 // Checks a catalogue edited by the shop owner. Returns a clean copy or throws a clear message.
@@ -390,6 +405,7 @@ export function cleanCatalogue(input) {
       quantities,
       unit: text(p.unit, 20) || 'pieces',
       days: whole(p.days, 0, 60, 2),
+      ...(whole(p.fastest, 1, 60, 0) ? { fastest: whole(p.fastest, 1, 60, 0) } : {}),
       ...(whole(p.minQty, 2, 1000000, 0) ? { minQty: whole(p.minQty, 2, 1000000, 0) } : {}),
       ...(priceTable.length ? { priceTable } : {}),
       ...(Number(p.designFee) >= 0 && p.designFee !== undefined && p.designFee !== null && p.designFee !== '' ? { designFee: money(Number(p.designFee)) } : {}),
@@ -421,6 +437,7 @@ export function cleanCatalogue(input) {
       if (['rect', 'rounded', 'ellipse', 'contour'].includes(p.shape)) out.shape = p.shape;
       if (p.offset) out.offset = true;
       if (p.touch) out.touch = true;
+      if (p.cutOnce) out.cutOnce = true;
     } else if (kind === 'booklet') {
       const pg = p.pages && typeof p.pages === 'object' ? p.pages : {};
       const step = whole(pg.step, 1, 16, 4);
